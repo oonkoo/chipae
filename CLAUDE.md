@@ -41,7 +41,7 @@ To add UI components, use the shadcn CLI: `npx shadcn add <component>`.
 
 ## What this is
 
-**Chipae** — a social game platform ("game night, anywhere"): sign in, add friends, open a **lobby** (persistent group with a join code), and start a **game** from a catalog. First and only game: **Nuno**, an UNO-clone. See `design/art-direction.md` for the product's voice and visual identity, `design/gdd/nuno-core.md` for the game rules spec.
+**Chipae** — a social game platform ("game night, anywhere"): sign in, add friends, open a **lobby** (persistent group with a join code), and start a **game** from a catalog. Two games ship: **Nuno**, an UNO-clone (`design/gdd/nuno-core.md`), and **Empire Wars**, a Monopoly-style empire game with dice, auctions, trades and bankruptcy (`design/gdd/empire-wars-core.md`; asset list in `design/empire-wars-art-manifest.md`). See `design/art-direction.md` for the product's voice and visual identity.
 
 ## Architecture
 
@@ -93,7 +93,7 @@ The lobby is the persistent group; games are interchangeable activities started 
 
 Adding a game is five files, none of them platform code:
 
-1. `lib/game/<id>/rules.ts` — pure rules (below), plus `lib/game/data/<id>.ts` for tuning.
+1. `lib/game/<id>/` — pure rules (below), in one `rules.ts` (Nuno) or split by concern (Empire Wars: `rules` / `turn` / `view` / `bot` / `simulate`), plus `lib/game/data/<id>.ts` for tuning.
 2. `lib/game/<id>/module.ts` — the `GameModule` adapter over those rules.
 3. `components/game/<id>/board.tsx` — the surface.
 4. Register in **both** `lib/game/registry.ts` (server) and `components/game/boards.tsx` (client) — keyed alike.
@@ -105,10 +105,11 @@ Adding a game is five files, none of them platform code:
 - **One write path for moves**: `submitMove(lobbyId, move)`. The module zod-parses the move via its `moveSchema` before anything touches state.
 - The interface assumes **turn-based play, one seat on the clock**. Simultaneous decisions (auctions, pay-or-fight windows) must live inside a game's own state as a pending phase with a deadline — serverless means there is no server clock.
 
-- **Pure rules** in `lib/game/<game>/rules.ts`: no DB, no I/O, RNG injected, fully unit-testable. Tuning values live in `lib/game/data/<game>.ts`, never inline in logic (`NUNO_CONFIG`, `LOBBY_LIMITS`).
+- **Pure rules** under `lib/game/<game>/`: no DB, no I/O, fully unit-testable. Tuning values live in `lib/game/data/<game>.ts`, never inline in logic (`NUNO_CONFIG`, `EMPIRE_WARS_CONFIG`, `LOBBY_LIMITS`).
+- **No `Math.random()` or `Date.now()` inside a module** (ADR-0005 Amendment 1). `deal` / `apply` / `quit` / `botMove` receive a `MoveContext` — `random`, `now`, and `humans` — from the server action. Tests pass a seeded `random` and a fixed `now`, which is what keeps the full-game simulation tests (`nuno-simulation`, `empire-wars-sim`) deterministic. `ctx.humans` (Amendment 2) lists seats held by a connected human; a game needs it only when CPUs act off their own turn (Empire Wars' auction proxies).
 - **Hidden information**: full state (hands, deck order) lives only in `GameSession.state` (Json, zod-validated on read). Pages send clients `viewFor(state, viewerMemberId)` — own hand, opponents' *counts*, top card, public counters. A client never receives another hand or the deck.
 - **Server authority**: every move is a server action in `lib/actions/games.ts` running one rules transition inside the lobby lock (`runTransition`). Clients ask; the server validates turn, ownership, playability.
-- **Bots without a server clock** (serverless — nothing ticks): a client observing a CPU turn schedules `advanceBot` after 1–3 s; the lock plus a whose-turn check make duplicate calls no-ops. A seat whose human left is played as a bot so the table can't stall.
+- **Bots without a server clock** (serverless — nothing ticks): a client observing a CPU turn schedules `advanceBot` after 1–3 s; the lock plus a whose-turn check make duplicate calls no-ops. A seat whose human left is played as a bot so the table can't stall. A game with a turn clock implements the optional `turnExpired(state, now)` — judged against the **server's** `now` — so the platform can also play on for a human who timed out; the deadline travels in the view and the client derives the countdown from it.
 - **End-of-game contract is centralized** in `lib/game/session.ts` `persistGameState()` — finish/abandon detection, game-chat wipe, lobby reopen, ready reset, and the `GameWin` row all happen there. Every mutation path (moves, quits, lobby leaves) goes through it.
 - Assets per game: `public/games/<id>/` — square `logo` 512×512 PNG transparent, wide `cover` 1280×800 (16:10). A missing cover degrades to a plain card color.
 
@@ -116,7 +117,7 @@ Adding a game is five files, none of them platform code:
 
 | Kind | Files | Rule |
 |---|---|---|
-| Pure logic | `*-rules.ts`, `lib/game/**/rules.ts`, `lib/validation.ts`, `lib/notification-text.ts` | No DB, no `server-only` — this is what `tests/` covers |
+| Pure logic | `*-rules.ts`, `lib/game/<id>/**`, `lib/game/data/`, `lib/game/module.ts`, `lib/validation.ts`, `lib/notification-text.ts` | No DB, no `server-only` — this is what `tests/` covers |
 | Client-safe shared | `lib/avatars.ts`, `lib/bots.ts`, `lib/game/catalog.ts`, `lib/utils.ts` | Imported directly by client components — **never** add `server-only` to these |
 | Server data access | `lib/lobbies.ts`, `lib/friends.ts`, `lib/notifications.ts`, `lib/locks.ts`, `lib/game/session.ts`, `lib/realtime/server.ts` | Start with `import "server-only"` |
 | Mutations | `lib/actions/*.ts` | `"use server"`, pattern above |
@@ -145,9 +146,10 @@ reserved for status: ready, won, NUNO). One primary per view; never put the two
 side by side competing for the same decision. There is no `bg-game` utility class —
 reach it via `var(--game)` or the variant.
 
-The Nuno deck has its own palette (`--nuno-*`, `--felt-*`) deliberately independent
-of the app theme — a printed card looks the same in any theme. Do not restyle cards
-with app tokens.
+Each game's art has its own palette, deliberately independent of the app theme — a
+printed card or board looks the same in any theme: Nuno's `--nuno-*` / `--felt-*`,
+and Empire Wars' `--ew-*` (assembled into surfaces by the `ew-*` utility classes in
+`globals.css`). Do not restyle game art with app tokens.
 
 `.design-sync/conventions.md` is the long form of the above, and is what ships to
 designers — keep the two in agreement.
@@ -199,7 +201,7 @@ These cost real debugging time and are not discoverable from the code alone:
 
 ## Where decisions live
 
-- `docs/architecture/adr-000X-*.md` — binding technical decisions (0001 realtime, 0002 superseded, 0003 Nuno, 0004 platform shape). Every new system gets an ADR.
+- `docs/architecture/adr-000X-*.md` — binding technical decisions (0001 realtime, 0002 superseded, 0003 Nuno, 0004 platform shape, 0005 game-module interface + Amendments 1–2). Every new system gets an ADR.
 - `design/gdd/` — game design docs (8 required sections, see `design/CLAUDE.md`); `design/art-direction.md` — palette, motif, typography, voice.
 - `production/session-state/active.md` — running session handoff: what was just built, what's verified live, what isn't. **Read it first after a compaction, crash, or `/clear`.**
 
