@@ -1,33 +1,36 @@
 "use client";
 
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  useTransition,
-} from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { RiDoorOpenLine } from "@remixicon/react";
-import { quitGame, sendGameChat } from "@/lib/actions/games";
 import {
   GameOverModal,
   type GameStanding,
 } from "@/components/game/game-over-modal";
 import { useLobbyChannel } from "@/lib/realtime/client";
 import type { LobbyEvent } from "@/lib/realtime/events";
-import { AvatarChip } from "@/components/avatar-chip";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import type { ChatMessage } from "../lobby-chat";
 import { GameBoard } from "@/components/game/boards";
 import type { BoardMember } from "@/components/game/types";
+import { cn } from "@/lib/utils";
+import type { ChatMessage } from "../lobby-chat";
+import { GameChat } from "./game-chat";
+import { useGameFullscreen } from "./use-game-fullscreen";
+
+// How long a new message shows in the folded chat box.
+const PEEK_MS = 4000;
 
 /**
- * Full-screen game surface: the board shares the stage with the game's own
- * chat (which vanishes when the game ends). Quitting eliminates you from
- * the hand but keeps your lobby seat; remaining humans play on.
+ * Full-screen game surface: the board owns the screen, and the game's chat
+ * folds down to a single input docked under it (see `GameChat`). The shell's
+ * chrome steps aside on this route, and real browser full screen starts on
+ * the first tap. Quitting eliminates you from the hand but keeps your lobby
+ * seat; remaining humans play on.
+ *
+ * Nothing here is drawn over the board: each game positions its own pieces
+ * against the board's edges, so every bit of chrome gets a grid cell of its
+ * own instead.
  *
  * Game-agnostic by design (ADR-0004/0005) — the standings and the winner
  * are computed server-side by the game's module, so this shell never reads
@@ -42,6 +45,7 @@ export function GameScreen({
   members,
   hostId,
   yourMemberId,
+  yourUsername,
   winnerId,
   standings,
   youEliminated,
@@ -56,6 +60,8 @@ export function GameScreen({
   members: BoardMember[];
   hostId: string;
   yourMemberId: string | null;
+  /** Your own messages never count as unread. */
+  yourUsername: string;
   winnerId: string | null;
   /** Finishing order, winner first, already decorated with identities. */
   standings: GameStanding[];
@@ -64,13 +70,18 @@ export function GameScreen({
 }) {
   const router = useRouter();
   const [messages, setMessages] = useState<ChatMessage[]>(initialMessages);
-  const [draft, setDraft] = useState("");
-  const [chatPending, startChat] = useTransition();
-  const [quitPending, startQuit] = useTransition();
-  const [confirmQuit, setConfirmQuit] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [unread, setUnread] = useState(0);
+  const [peek, setPeek] = useState<ChatMessage | null>(null);
   // Dismissing keeps you on the finished table instead of bouncing out.
   const [resultDismissed, setResultDismissed] = useState(false);
-  const scrollRef = useRef<HTMLDivElement>(null);
+  // The realtime handler is long-lived; it reads open/closed from here.
+  const chatOpenRef = useRef(false);
+  const peekTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const frameRef = useRef<HTMLElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const fullscreen = useGameFullscreen();
+  useVisibleViewportFrame(frameRef);
 
   const onEvent = useCallback(
     (event: LobbyEvent) => {
@@ -81,166 +92,121 @@ export function GameScreen({
             ? prev
             : [...prev.slice(-99), event]
         );
+        // Folded: count it and flash it inside the chat box — never over
+        // the board.
+        if (!chatOpenRef.current && event.username !== yourUsername) {
+          setUnread((n) => n + 1);
+          setPeek(event);
+          clearTimeout(peekTimer.current);
+          peekTimer.current = setTimeout(() => setPeek(null), PEEK_MS);
+        }
       } else if (event.type === "lobby-closed") {
         router.push("/lobbies");
       } else {
         router.refresh();
       }
     },
-    [router]
+    [router, yourUsername]
   );
   useLobbyChannel(lobbyId, onEvent);
+
+  useEffect(() => {
+    const timer = peekTimer;
+    return () => clearTimeout(timer.current);
+  }, []);
+
+  const openChat = useCallback(() => {
+    chatOpenRef.current = true;
+    setChatOpen(true);
+    setUnread(0);
+    setPeek(null);
+  }, []);
+
+  const closeChat = useCallback(() => {
+    chatOpenRef.current = false;
+    setChatOpen(false);
+    inputRef.current?.blur();
+  }, []);
+
+  // Enter opens the chat, as in most PC games — but only when nothing else
+  // has focus, so it never steals a press meant for a focused control.
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key !== "Enter" || e.repeat) return;
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const focused = document.activeElement;
+      if (focused && focused !== document.body) return;
+      e.preventDefault();
+      inputRef.current?.focus();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   // No auto-redirect: the hand stays on screen behind the result modal
   // until the player decides to leave.
 
-  useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
-  }, [messages.length]);
-
-  function send() {
-    const text = draft.trim();
-    if (!text) return;
-    setDraft("");
-    startChat(async () => {
-      await sendGameChat(lobbyId, text);
-    });
-  }
-
   return (
-    // Exactly the screen under the app bar — the shell's sticky header is
-    // h-14 plus a 1px border (app/(platform)/layout.tsx), so the page itself
-    // never scrolls. Only the chat scrolls. Below `lg` everything stacks and
-    // this surface scrolls inside itself instead — still never the page.
-    <main className="h-[calc(100dvh-3.5rem-1px)] w-full overflow-y-auto px-4 py-3 sm:px-6 lg:overflow-hidden">
-      {/* The stage. On `lg` and up: the board fills the left two-thirds at
-          full height, and the right third is a column — the game bar on top,
-          the chat under it. Below `lg`: game bar, then a board as tall as the
-          screen, then the chat at 420px — so Quit is never below the fold. */}
-      <div className="grid h-full min-h-0 grid-rows-[auto_calc(100%-3rem)_420px] gap-3 lg:grid-cols-3 lg:grid-rows-[auto_minmax(0,1fr)] lg:gap-x-4">
-        {/* Game bar */}
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 lg:col-start-3 lg:row-start-1">
-          <h1 className="font-heading text-xl text-foreground">{gameName}</h1>
-          {youEliminated && (
-            <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs text-muted-foreground">
-              You&apos;re out — the hand plays on
-            </span>
-          )}
-          <span className="ml-auto" />
-          {youEliminated ? (
-            <Button
-              variant="secondary"
-              size="sm"
-              nativeButton={false}
-              render={
-                <Link href={`/lobby/${lobbyId}`}>
-                  <RiDoorOpenLine data-icon="inline-start" />
-                  Back to lobby
-                </Link>
-              }
-            />
-          ) : confirmQuit ? (
-            <span className="flex flex-wrap items-center justify-end gap-2">
-              <span className="text-xs text-muted-foreground">
-                Quit and sit this one out?
-              </span>
-              <Button
-                variant="destructive"
-                size="sm"
-                disabled={quitPending}
-                onClick={() =>
-                  startQuit(async () => {
-                    await quitGame(lobbyId);
-                    router.push(`/lobby/${lobbyId}`);
-                  })
-                }
-              >
-                {quitPending ? "…" : "Quit game"}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setConfirmQuit(false)}
-              >
-                Keep playing
-              </Button>
-            </span>
-          ) : (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setConfirmQuit(true)}
-            >
-              Quit game
-            </Button>
-          )}
-        </div>
+    // The whole visible viewport, never scrolling. Below `lg` the dock row
+    // is [status? | chat box]; on `lg` the chat box takes a 22rem column
+    // under the panel, which opens beside the board and narrows it.
+    <main
+      ref={frameRef}
+      className={cn(
+        "fixed inset-x-0 top-0 grid h-dvh overflow-hidden bg-background p-2 sm:p-3",
+        "grid-cols-[auto_minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] gap-y-2 sm:gap-y-3",
+        "[grid-template-areas:'board_board'_'status_compose']",
+        "lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-x-3",
+        chatOpen && "lg:[grid-template-areas:'board_chat'_'status_compose']"
+      )}
+    >
+      {/* Every board fills its cell (`h-full`). `isolate` keeps a board's own
+          z-indexes inside it, so the chat sheet always lands on top. */}
+      <div className="isolate min-h-0 min-w-0 [grid-area:board]">
+        <GameBoard
+          gameType={gameType}
+          lobbyId={lobbyId}
+          view={view}
+          members={members}
+          hostId={hostId}
+        />
+      </div>
 
-        {/* The board: the full height of the stage. Every board fills its
-            cell (`h-full`). */}
-        <div className="min-h-0 min-w-0 lg:col-span-2 lg:col-start-1 lg:row-span-2 lg:row-start-1">
-          <GameBoard
-            gameType={gameType}
-            lobbyId={lobbyId}
-            view={view}
-            members={members}
-            hostId={hostId}
+      {/* Out of the hand, there's nothing left to focus on — so the way
+          back is in plain sight rather than behind the menu. */}
+      {youEliminated && (
+        <div className="relative z-30 mr-2 flex items-center [grid-area:status] lg:mr-0">
+          <Button
+            variant="ghost"
+            size="sm"
+            nativeButton={false}
+            render={
+              <Link href={`/lobby/${lobbyId}`}>
+                <RiDoorOpenLine data-icon="inline-start" />
+                <span className="max-sm:hidden">
+                  You&apos;re out · Back to lobby
+                </span>
+                <span className="sm:hidden">Lobby</span>
+              </Link>
+            }
           />
         </div>
+      )}
 
-        {/* Game chat — vanishes when the game ends. Long chats scroll here,
-            never the page. */}
-        <aside className="flex min-h-0 flex-col rounded-2xl bg-card lg:col-start-3 lg:row-start-2">
-          <p className="shrink-0 border-b border-border px-4 py-2.5 text-xs font-medium tracking-wide text-muted-foreground uppercase">
-            Game chat
-          </p>
-          <div ref={scrollRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
-            {messages.length === 0 ? (
-              <p className="pt-8 text-center text-xs text-muted-foreground">
-                Trash talk lives here — and vanishes with the game.
-              </p>
-            ) : (
-              messages.map((message) => (
-                <div key={message.id} className="flex items-start gap-2">
-                  <AvatarChip
-                    avatarId={message.avatarId}
-                    className="size-6"
-                    ring={false}
-                  />
-                  <div className="min-w-0">
-                    <span className="font-mono text-[10px] text-muted-foreground">
-                      @{message.username}
-                    </span>
-                    <p className="text-sm break-words text-foreground">
-                      {message.text}
-                    </p>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-          <div className="flex shrink-0 gap-2 border-t border-border p-3">
-            <Input
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              maxLength={300}
-              placeholder="Say something…"
-              aria-label="Game chat message"
-              onKeyDown={(e) => {
-                if (e.key === "Enter") send();
-              }}
-            />
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={chatPending || !draft.trim()}
-              onClick={send}
-            >
-              Send
-            </Button>
-          </div>
-        </aside>
-      </div>
+      <GameChat
+        lobbyId={lobbyId}
+        gameName={gameName}
+        gameLogo={gameLogo}
+        messages={messages}
+        open={chatOpen}
+        onOpen={openChat}
+        onClose={closeChat}
+        unread={unread}
+        peek={peek}
+        youEliminated={youEliminated}
+        fullscreen={fullscreen}
+        inputRef={inputRef}
+      />
 
       {/* The hand stays visible behind this — nothing closes on its own. */}
       <GameOverModal
@@ -256,4 +222,38 @@ export function GameScreen({
       />
     </main>
   );
+}
+
+/**
+ * Pins the screen to the *visible* viewport. When a phone keyboard opens,
+ * only the visual viewport shrinks (iOS never resizes the layout one), so
+ * without this the chat box would sit under the keyboard. Stands down while
+ * pinch-zoomed, so zooming still works.
+ */
+function useVisibleViewportFrame(ref: React.RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const frame = ref.current;
+    if (!viewport || !frame) return;
+
+    const sync = () => {
+      if (Math.abs(viewport.scale - 1) > 0.01) {
+        frame.style.removeProperty("top");
+        frame.style.removeProperty("height");
+        return;
+      }
+      frame.style.top = `${viewport.offsetTop}px`;
+      frame.style.height = `${viewport.height}px`;
+    };
+
+    sync();
+    viewport.addEventListener("resize", sync);
+    viewport.addEventListener("scroll", sync);
+    return () => {
+      viewport.removeEventListener("resize", sync);
+      viewport.removeEventListener("scroll", sync);
+      frame.style.removeProperty("top");
+      frame.style.removeProperty("height");
+    };
+  }, [ref]);
 }

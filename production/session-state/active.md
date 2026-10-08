@@ -1,3 +1,44 @@
+# Session State — 2026-10-07 (in-game view: full screen + folding chat)
+
+## Current task
+
+**In-game view rebuilt for mobile + desktop. Code done, typecheck + lint
+clean, 234 tests pass. NOT yet live-checked in a browser (Chrome extension
+dropped mid-check). Nothing committed.**
+
+### Decisions (user picked all four recommended options)
+- Full screen: shell chrome always hidden in a game; real browser full screen
+  on the player's first tap (browsers need a gesture; iPhone Safari has none —
+  immersive layout only). Exits on leaving the game. Turning it off from the
+  ⋯ menu persists (`localStorage` `chipae:game-fullscreen=off`); Esc doesn't.
+- Desktop: chat folds to a 22rem input docked bottom-right; focusing it opens
+  a side column and the board narrows (stays playable). ✕ / Esc closes.
+- Mobile: same dock input (a real input, so the tap raises the keyboard);
+  opens a bottom sheet over the board (top 30% visible); scrim tap, chevron
+  or downward swipe on the header closes. Frame follows `visualViewport` so
+  the keyboard never covers the input.
+- New messages while folded: unread badge + the message shown in the input's
+  placeholder for 4 s. Nothing ever drawn over the board.
+- Bell + ⋯ menu (full screen, Quit with confirm / Back to lobby) live in the
+  chat panel header. Knocked-out players also get "You're out · Back to lobby"
+  in the dock.
+
+### Files
+- NEW `components/shell/in-game.tsx` — `isGameRoute`, `HideInGame` (top bar),
+  `ShellViewerProvider`/`useShellViewer` (layout's notification summary →
+  in-game bell, no extra query per move).
+- NEW `app/(platform)/lobby/[id]/game/game-chat.tsx`,
+  `use-game-fullscreen.ts`; REWRITTEN `game-screen.tsx` (grid areas
+  board / chat / status / compose; board cell is `isolate`).
+- `app/(platform)/layout.tsx`, `components/shell/app-sidebar.tsx`,
+  `game/page.tsx` (`yourUsername` so own messages aren't unread).
+
+### Still to verify live
+- Desktop: dock → side column, board resize (Nuno uses viewport breakpoints,
+  Empire Wars container queries), bell popover, ⋯ menu, first-click full screen.
+- Phone (~390px): sheet + keyboard (iOS + Android), swipe-to-close, Nuno hand
+  not clipped by the dock.
+
 # Session State — 2026-09-13 (board look, Phase 1)
 
 ## Current task

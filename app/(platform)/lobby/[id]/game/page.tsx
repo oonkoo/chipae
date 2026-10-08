@@ -74,6 +74,7 @@ export default async function GamePage({
       }))}
       hostId={lobby.hostId}
       yourMemberId={me.id}
+      yourUsername={user.username ?? ""}
       winnerId={gameModule.winnerId(state)}
       standings={standings.map((s) => ({
         id: s.memberId,

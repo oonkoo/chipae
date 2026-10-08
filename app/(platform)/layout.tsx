@@ -9,6 +9,7 @@ import { NotificationBell } from "@/components/notification-bell";
 import { NotificationRow } from "@/components/notification-row";
 import { PresenceBeacon } from "@/components/presence-beacon";
 import { AppSidebar } from "@/components/shell/app-sidebar";
+import { HideInGame, ShellViewerProvider } from "@/components/shell/in-game";
 import { LobbyQuickPanel } from "@/components/shell/lobby-quick-panel";
 import { OnlineCrew } from "@/components/shell/online-crew";
 import { RightRail } from "@/components/shell/right-rail";
@@ -43,46 +44,51 @@ export default async function PlatformLayout({
       <PresenceBeacon />
       <AppSidebar username={user.username} />
 
-      {/* Center column */}
+      {/* Center column. In a game the top bar steps aside too — the game
+          chat carries the bell instead. */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-40 border-b border-border bg-background/80 backdrop-blur">
-          <div className="flex h-14 items-center gap-3 px-4 sm:gap-4 sm:px-6">
-            <Link href="/dashboard" className="flex items-center lg:hidden">
-              <ChipaeLogo size={44} priority />
-            </Link>
-            <nav className="flex items-center gap-1 text-sm lg:hidden">
-              <Link
-                href="/lobbies"
-                className="rounded-md px-2.5 py-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                Play
+        <HideInGame>
+          <header className="sticky top-0 z-40 border-b border-border bg-background/80 backdrop-blur">
+            <div className="flex h-14 items-center gap-3 px-4 sm:gap-4 sm:px-6">
+              <Link href="/dashboard" className="flex items-center lg:hidden">
+                <ChipaeLogo size={44} priority />
               </Link>
-              <Link
-                href="/friends"
-                className="rounded-md px-2.5 py-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                Friends
-              </Link>
-            </nav>
+              <nav className="flex items-center gap-1 text-sm lg:hidden">
+                <Link
+                  href="/lobbies"
+                  className="rounded-md px-2.5 py-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  Play
+                </Link>
+                <Link
+                  href="/friends"
+                  className="rounded-md px-2.5 py-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  Friends
+                </Link>
+              </nav>
 
-            <div className="hidden flex-1 justify-center sm:flex">
-              <SearchBox />
-            </div>
-            <span className="flex-1 sm:hidden" />
+              <div className="hidden flex-1 justify-center sm:flex">
+                <SearchBox />
+              </div>
+              <span className="flex-1 sm:hidden" />
 
-            <div className="flex items-center gap-2">
-              <NotificationBell userId={user.id} summary={notifications} />
-              <Link
-                href={`/player/${user.username}`}
-                aria-label="Your profile"
-                className="transition-opacity hover:opacity-80"
-              >
-                <AvatarChip avatarId={user.avatarId} className="size-8" />
-              </Link>
+              <div className="flex items-center gap-2">
+                <NotificationBell userId={user.id} summary={notifications} />
+                <Link
+                  href={`/player/${user.username}`}
+                  aria-label="Your profile"
+                  className="transition-opacity hover:opacity-80"
+                >
+                  <AvatarChip avatarId={user.avatarId} className="size-8" />
+                </Link>
+              </div>
             </div>
-          </div>
-        </header>
-        {children}
+          </header>
+        </HideInGame>
+        <ShellViewerProvider userId={user.id} notifications={notifications}>
+          {children}
+        </ShellViewerProvider>
       </div>
 
       {/* Right crew rail (hidden on lobby routes and below xl) */}

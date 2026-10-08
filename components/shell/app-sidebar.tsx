@@ -21,6 +21,7 @@ import {
 } from "@remixicon/react";
 import { ChipaeLogo } from "@/components/chipae-logo";
 import { Button } from "@/components/ui/button";
+import { isGameRoute } from "@/components/shell/in-game";
 import { GAME_CATALOG } from "@/lib/game/catalog";
 import { cn } from "@/lib/utils";
 
@@ -77,7 +78,7 @@ export function AppSidebar({ username }: { username: string | null }) {
   const pathname = usePathname();
 
   // Games play full screen — the shell steps aside (ADR-0004).
-  if (/^\/lobby\/[^/]+\/game/.test(pathname)) return null;
+  if (isGameRoute(pathname)) return null;
 
   const isActive = (item: NavItem) =>
     pathname === item.href ||
