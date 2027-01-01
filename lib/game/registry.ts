@@ -1,6 +1,7 @@
 import { eraseModule, type ErasedGameModule } from "@/lib/game/module";
 import { nunoModule } from "@/lib/game/nuno/module";
 import { empireWarsModule } from "@/lib/game/empire-wars/module";
+import { boomHeistModule } from "@/lib/game/boom-heist/module";
 
 // The dealer registry (ADR-0005). `lib/game/catalog.ts` is the shelf players
 // browse; this is the shelf the *server* plays from. Keys are the same game
@@ -12,6 +13,7 @@ import { empireWarsModule } from "@/lib/game/empire-wars/module";
 const MODULES: ErasedGameModule[] = [
   eraseModule(nunoModule),
   eraseModule(empireWarsModule),
+  eraseModule(boomHeistModule),
 ];
 
 const BY_ID = new Map(MODULES.map((m) => [m.id, m]));

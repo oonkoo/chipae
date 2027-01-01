@@ -41,7 +41,7 @@ To add UI components, use the shadcn CLI: `npx shadcn add <component>`.
 
 ## What this is
 
-**Chipae** — a social game platform ("game night, anywhere"): sign in, add friends, open a **lobby** (persistent group with a join code), and start a **game** from a catalog. Two games ship: **Nuno**, an UNO-clone (`design/gdd/nuno-core.md`), and **Empire Wars**, a Monopoly-style empire game with dice, auctions, trades and bankruptcy (`design/gdd/empire-wars-core.md`; asset list in `design/empire-wars-art-manifest.md`). See `design/art-direction.md` for the product's voice and visual identity.
+**Chipae** — a social game platform ("game night, anywhere"): sign in, add friends, open a **lobby** (persistent group with a join code), and start a **game** from a catalog. Three games ship: **Nuno**, an UNO-clone (`design/gdd/nuno-core.md`), **Empire Wars**, a Monopoly-style empire game with dice, auctions, trades and bankruptcy (`design/gdd/empire-wars-core.md`; asset list in `design/empire-wars-art-manifest.md`), and **Boom Heist**, a 3D heist where everyone plans in secret and moves at once (`design/gdd/boom-heist-core.md`). See `design/art-direction.md` for the product's voice and visual identity.
 
 ## Architecture
 
@@ -149,7 +149,10 @@ reach it via `var(--game)` or the variant.
 Each game's art has its own palette, deliberately independent of the app theme — a
 printed card or board looks the same in any theme: Nuno's `--nuno-*` / `--felt-*`,
 and Empire Wars' `--ew-*` (assembled into surfaces by the `ew-*` utility classes in
-`globals.css`). Do not restyle game art with app tokens.
+`globals.css`), and Boom Heist's `--bh-*`. Do not restyle game art with app tokens.
+
+3D boards (ADR-0006): only `components/game/<id>/scene.ts` may import `three`, and it is
+only ever loaded with `import()`. Boom Heist's characters have no faces, on purpose.
 
 `.design-sync/conventions.md` is the long form of the above, and is what ships to
 designers — keep the two in agreement.
@@ -201,7 +204,7 @@ These cost real debugging time and are not discoverable from the code alone:
 
 ## Where decisions live
 
-- `docs/architecture/adr-000X-*.md` — binding technical decisions (0001 realtime, 0002 superseded, 0003 Nuno, 0004 platform shape, 0005 game-module interface + Amendments 1–2). Every new system gets an ADR.
+- `docs/architecture/adr-000X-*.md` — binding technical decisions (0001 realtime, 0002 superseded, 0003 Nuno, 0004 platform shape, 0005 game-module interface + Amendments 1–2, 0006 3D boards with Three.js). Every new system gets an ADR.
 - `design/gdd/` — game design docs (8 required sections, see `design/CLAUDE.md`); `design/art-direction.md` — palette, motif, typography, voice.
 - `production/session-state/active.md` — running session handoff: what was just built, what's verified live, what isn't. **Read it first after a compaction, crash, or `/clear`.**
 

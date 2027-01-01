@@ -33,6 +33,7 @@ here because both games depend on it.
 |---|---|---|---|---|---|
 | 1 | **Nuno** — UNO-style card game | `nuno-core.md` | Core | **Implemented** | Lobby, ADR-0003, ADR-0005 |
 | 2 | **Empire Wars** — historical-empires property game (Monopoly-style) | `empire-wars-core.md` | Core | **Implemented — v3 (2026-09-10), match setup (2026-09-11).** Building/monuments unit-tested, not yet played live | Lobby, ADR-0005 (+ Amendments 1 and 2), per-seat colour |
+| 3 | **Boom Heist** — simultaneous-turn 3D heist | `boom-heist-core.md` | Core | **Implemented — v1 (2027-01-01).** Rules unit-tested, board checked in a browser; not yet played live with people | Lobby, ADR-0005 (+ Amendment 2), ADR-0006, per-seat colour |
 
 Games are **siblings, not dependencies** — they share the platform and never
 each other. Neither GDD may reference the other's rules.

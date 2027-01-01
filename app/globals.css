@@ -340,6 +340,37 @@
   /* Cover-art legibility scrim */
   --cover-scrim: #0a0814;
 
+  /* Boom Heist's toy diorama (design/gdd/boom-heist-core.md > Visual). Most of
+     these are read by the 3D scene, not by CSS; thieves wear --chart-N. */
+  --bh-ground: #0b6f69;
+  --bh-panel: #07524e;
+  --bh-ink: #fff8e7;
+  --bh-base: #07524e;
+  --bh-tile-a: #f6e7c6;
+  --bh-tile-b: #ead7ae;
+  --bh-carpet-a: #c9503f;
+  --bh-carpet-b: #b8433a;
+  --bh-pillar: #2d8f88;
+  --bh-stone: #f3e2bd;
+  --bh-crate: #c77b3f;
+  --bh-crate-trim: #8f4f24;
+  --bh-steel: #54707c;
+  --bh-steel-trim: #8fa9b3;
+  --bh-gold: #ffc53d;
+  --bh-gem: #ff4f8b;
+  --bh-bomb: #26313a;
+  --bh-sack: #f3e2bd;
+  --bh-skin: #f7dcc0;
+  --bh-boots: #3a3f47;
+  --bh-fire-hot: #fff3c4;
+  --bh-fire: #ffb03a;
+  --bh-fire-cool: #ff6b4a;
+  --bh-reach: #17a398;
+  --bh-path: #ff6b4a;
+  --bh-danger: #e0222f;
+  --bh-light: #fff6e0;
+  --bh-bounce: #2b6b68;
+
   /* ── Empire Wars ──────────────────────────────────────────────────────
      The Emperor's Map Table: a walnut table with brass fittings, enamel
      empire colours and parchment cards, under warm lamplight. Like the

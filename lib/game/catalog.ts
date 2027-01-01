@@ -1,5 +1,6 @@
 import { NUNO_CONFIG } from "@/lib/game/data/nuno";
 import { EMPIRE_WARS_CONFIG } from "@/lib/game/data/empire-wars";
+import { BOOM_HEIST_CONFIG } from "@/lib/game/data/boom-heist";
 
 // The platform's game shelf. Every surface that lists or starts games
 // (sidebar, home page, start action) reads this — adding a game means
@@ -43,6 +44,16 @@ export const GAME_CATALOG: GameDefinition[] = [
     cover: "/games/empire-wars/cover.png",
     minPlayers: EMPIRE_WARS_CONFIG.minPlayers,
     maxPlayers: EMPIRE_WARS_CONFIG.maxPlayers,
+    available: true,
+  },
+  {
+    id: BOOM_HEIST_CONFIG.gameType,
+    name: "Boom Heist",
+    tagline: "Crack the vault. Grab the loot. Run.",
+    logo: "/games/boom-heist/boomheist_logo.png",
+    cover: "/games/boom-heist/cover.png",
+    minPlayers: BOOM_HEIST_CONFIG.minPlayers,
+    maxPlayers: BOOM_HEIST_CONFIG.maxPlayers,
     available: true,
   },
 ];

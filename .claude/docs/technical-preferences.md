@@ -56,12 +56,13 @@
 
 <!-- Add approved third-party dependencies here -->
 - Already in the project: @base-ui/react, @remixicon/react, class-variance-authority, clsx, tailwind-merge, tw-animate-css
-- Game libraries: [None approved yet — propose via /architecture-decision]
+- Game libraries: `three` — 3D boards only, behind a lazily loaded scene class (ADR-0006). Anything else: propose via /architecture-decision
 
 ## Architecture Decisions Log
 
 <!-- Quick reference linking to full ADRs in docs/architecture/ -->
 - ADR-0001: Platform realtime = Pusher Channels behind `lib/realtime/` abstraction; DB is sole authority (`docs/architecture/adr-0001-platform-realtime-layer.md`)
+- ADR-0006: 3D boards use Three.js directly, loaded on demand (`docs/architecture/adr-0006-3d-boards-with-three.md`)
 
 ## Engine Specialists
 
