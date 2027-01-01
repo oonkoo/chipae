@@ -1,3 +1,19 @@
+# Session State — 2027-01-01 (Boom Heist, the first 3D game)
+
+**Boom Heist v1 built: rules, CPUs, 3D board, docs, art. See the PR from
+`claude/charming-galileo-m9hwll`.**
+
+- User decisions: Boom Heist over the other pitches; characters have **no
+  faces** (ears were dropped too: from above they read as eyes).
+- Verified: unit tests, and a full match driven through the real table in a
+  headless browser with the rules running locally.
+- NOT verified: a signed-in match through the lobby, with server actions,
+  database and realtime; two real people at one table; a real phone.
+- Open question: CPUs almost never get caught by two-turn bombs. Try
+  `bombFuseTurns: 1` in a playtest (GDD > Tuning Knobs).
+
+---
+
 # Session State — 2026-10-07 (in-game view: full screen + folding chat)
 
 ## Current task

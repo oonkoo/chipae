@@ -3,8 +3,10 @@
 import type { ComponentType } from "react";
 import type { NunoView } from "@/lib/game/nuno/rules";
 import type { EmpireView } from "@/lib/game/empire-wars/view";
+import type { BoomView } from "@/lib/game/boom-heist/rules";
 import { NunoBoard } from "@/components/game/nuno/board";
 import { EmpireWarsBoard } from "@/components/game/empire-wars/board";
+import { BoomHeistBoard } from "@/components/game/boom-heist/board";
 import type { GameBoardProps } from "@/components/game/types";
 
 // The client half of the game registry (ADR-0005): game id → the surface
@@ -22,6 +24,9 @@ const BOARDS: Record<string, ComponentType<GameBoardProps>> = {
   nuno: ({ view, ...rest }) => <NunoBoard view={view as NunoView} {...rest} />,
   "empire-wars": ({ view, ...rest }) => (
     <EmpireWarsBoard view={view as EmpireView} {...rest} />
+  ),
+  "boom-heist": ({ view, lobbyId, members }) => (
+    <BoomHeistBoard view={view as BoomView} lobbyId={lobbyId} members={members} />
   ),
 };
 
