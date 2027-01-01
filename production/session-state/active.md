@@ -1,3 +1,20 @@
+# Session State — 2027-01-01 (platform plan: React Native, TV, guests)
+
+**A plan only, no product code.** `docs/platform-v2/` holds six documents and a
+PDF built from them (`scripts/build-plan-pdf.mjs`). Status: Proposed; the nine
+decisions the user needs to make are in its README.
+
+- Direction: one React Native codebase, two builds (Android; web for browsers,
+  Samsung and Vega Fire TVs). Rooms on Cloudflare Durable Objects. Guests first,
+  no Ready button, crews, TV as the table and phones as hands.
+- If approved, start with Phase 0 on **today's** site, in the order given in
+  `05-roadmap-risks-review.md`. Nuno needs a turn clock *before* Ready goes, or
+  one closed tab freezes a table.
+- Boom Heist v1 is merged (PR 1) and in production, but a signed-in match has
+  not been confirmed by anyone yet.
+
+---
+
 # Session State — 2027-01-01 (Boom Heist, the first 3D game)
 
 **Boom Heist v1 built: rules, CPUs, 3D board, docs, art. See the PR from
