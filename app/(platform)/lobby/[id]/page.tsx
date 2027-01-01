@@ -5,7 +5,11 @@ import {
   getLobbyWithMembers,
   listLobbyGameHistory,
   listLobbyMessages,
+  nextGameOf,
 } from "@/lib/lobbies";
+import { mayChat } from "@/lib/chat-rules";
+import { isHere } from "@/lib/presence-rules";
+import { canChoose } from "@/lib/roster-rules";
 import { getGameModule } from "@/lib/game/registry";
 import { getGame } from "@/lib/game/catalog";
 import { listFriends } from "@/lib/friends";
@@ -23,14 +27,14 @@ export default async function LobbyPage({
 
   const lobby = await getLobbyWithMembers(id);
   if (!lobby || lobby.status === "CLOSED") {
-    redirect("/lobbies");
+    redirect("/dashboard");
   }
 
   const isMember = lobby.members.some((m) => m.userId === user.id);
   if (!isMember) {
     // Walk-ins go through the join door (public) or bounce (private).
     redirect(
-      lobby.visibility === "PUBLIC" ? `/lobby/join/${lobby.code}` : "/lobbies"
+      lobby.visibility === "PUBLIC" ? `/join/${lobby.code}` : "/dashboard"
     );
   }
 
@@ -48,17 +52,23 @@ export default async function LobbyPage({
     session && gameModule ? gameModule.parseState(session.state) : null;
   const myMemberId =
     lobby.members.find((m) => m.userId === user.id)?.id ?? null;
+  const standings =
+    gameModule && gameState ? gameModule.standings(gameState) : null;
+  const stillIn = new Set(
+    standings?.filter((s) => !s.eliminated).map((s) => s.memberId)
+  );
   const game =
-    session && gameModule && gameState
+    session && standings
       ? {
           active: session.endedAt === null,
-          standings: gameModule.standings(gameState),
-          youEliminated:
-            gameModule
-              .standings(gameState)
-              .find((s) => s.memberId === myMemberId)?.eliminated ?? false,
+          standings,
+          youPlaying: myMemberId !== null && stillIn.has(myMemberId),
+          cpuSeatFree: lobby.members.some((m) => m.isBot && stillIn.has(m.id)),
         }
       : null;
+  // A request-time page: "now" is when this was asked for.
+  // eslint-disable-next-line react-hooks/purity
+  const now = Date.now();
   const seatedIds = new Set(
     lobby.members.map((m) => m.userId).filter(Boolean)
   );
@@ -71,15 +81,16 @@ export default async function LobbyPage({
     visibility: lobby.visibility,
     status: lobby.status,
     maxPlayers: lobby.maxPlayers,
+    cpuFill: lobby.cpuFill,
     gameType: lobby.gameType,
     members: lobby.members.map((m) => ({
       id: m.id,
       userId: m.userId,
       isBot: m.isBot,
       botName: m.botName,
-      botDifficulty: m.botDifficulty,
       seat: m.seat,
-      ready: m.ready,
+      here: isHere(m, now),
+      sitOut: m.sitOut,
       username: m.user?.username ?? null,
       displayName: m.user?.displayName ?? null,
       avatarId: m.user?.avatarId ?? null,
@@ -90,6 +101,9 @@ export default async function LobbyPage({
     <LobbyRoom
       lobby={view}
       viewerId={user.id}
+      canChoose={canChoose(lobby, user.id, now)}
+      mayChat={mayChat(user, lobby)}
+      next={nextGameOf(lobby)}
       initialMessages={messages}
       game={game}
       history={history.map((h) => ({

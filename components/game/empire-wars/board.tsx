@@ -104,11 +104,11 @@ export function EmpireWarsBoard({
   const who = (memberId: string) => (memberId === you?.memberId ? "You" : nameOf(memberId));
   const whom = (memberId: string) => (memberId === you?.memberId ? "you" : nameOf(memberId));
   const colorOf = (memberId: string) => `var(--chart-${byId.get(memberId)?.seat ?? 1})`;
-  /** A CPU, or a seat whose human has left the lobby (ADR-0004). */
-  const isCpu = (memberId: string | null) => {
+  /** Nobody to wait for: a CPU, an empty seat, or someone who's away. */
+  const isAuto = (memberId: string | null) => {
     if (!memberId) return false;
     const member = byId.get(memberId);
-    return !member || member.isBot;
+    return !member || member.isBot || member.away;
   };
 
   /**
@@ -136,7 +136,7 @@ export function EmpireWarsBoard({
   // bid as proxies inside the rules, so there's nothing to drive — the
   // deadline timer below closes it.
   const onClock = view.onClockId;
-  const onClockIsCpu = isCpu(onClock);
+  const onClockIsAuto = isAuto(onClock);
 
   // ── The toss ──────────────────────────────────────────────────────────────
   // Shown to whoever watched the table leave setup. Derived from the phase
@@ -155,7 +155,7 @@ export function EmpireWarsBoard({
   const revealing = reveal !== null;
 
   useEffect(() => {
-    if (!onClockIsCpu || view.winnerId || view.phase === "auction" || revealing) return;
+    if (!onClockIsAuto || view.winnerId || view.phase === "auction" || revealing) return;
     const delay =
       EMPIRE_WARS_CONFIG.botDelayMsMin +
       Math.random() * (EMPIRE_WARS_CONFIG.botDelayMsMax - EMPIRE_WARS_CONFIG.botDelayMsMin);
@@ -165,7 +165,7 @@ export function EmpireWarsBoard({
     return () => {
       if (botTimer.current) clearTimeout(botTimer.current);
     };
-  }, [onClockIsCpu, onClock, view.version, view.winnerId, view.phase, revealing, lobbyId]);
+  }, [onClockIsAuto, onClock, view.version, view.winnerId, view.phase, revealing, lobbyId]);
 
   // ── Deadlines ─────────────────────────────────────────────────────────────
   // Serverless has no clock, so a deadline only fires because a client calls
@@ -175,7 +175,7 @@ export function EmpireWarsBoard({
   // deadline.
   useEffect(() => {
     if (view.winnerId || view.turnExpiresAt === null) return;
-    if (onClockIsCpu && view.phase !== "auction") return;
+    if (onClockIsAuto && view.phase !== "auction") return;
     const wait =
       Math.max(0, view.turnExpiresAt - Date.now()) + Math.random() * EMPIRE_WARS_CONFIG.turnJitterMaxMs;
     deadlineTimer.current = setTimeout(() => {
@@ -184,7 +184,7 @@ export function EmpireWarsBoard({
     return () => {
       if (deadlineTimer.current) clearTimeout(deadlineTimer.current);
     };
-  }, [onClockIsCpu, view.turnExpiresAt, view.version, view.winnerId, view.phase, lobbyId]);
+  }, [onClockIsAuto, view.turnExpiresAt, view.version, view.winnerId, view.phase, lobbyId]);
 
   // ── Pieces ────────────────────────────────────────────────────────────────
   // Everything else reads the server's position directly; only the piece lags,

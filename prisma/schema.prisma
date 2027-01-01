@@ -11,14 +11,26 @@ datasource db {
 
 model User {
   id          String   @id @default(cuid())
-  kindeId     String   @unique
-  email       String   @unique
+  // Null for a guest: somebody playing without an account (ADR-0007). Signing
+  // up fills these in on the SAME row, so nothing they earned has to move.
+  kindeId     String?  @unique
+  email       String?  @unique
+  isGuest     Boolean  @default(false)
+  // SHA-256 of the secret in the guest's cookie. The secret itself is never
+  // stored, and this is cleared the moment they sign up.
+  guestTokenHash String? @unique
   // Null until onboarding completes — a set username marks a complete profile.
+  // Guests are given one with hyphens in it, which nobody can choose.
   username    String?  @unique
   displayName String?
   avatarId    String   @default("chip-gold")
   xp          Int      @default(0)
   level       Int      @default(1)
+  /// Finished games, as a person at the table. Decides when a guest is asked
+  /// whether they'd like to keep their progress.
+  gamesPlayed Int      @default(0)
+  /// What **Play** opens next time.
+  lastGameType String?
   lastSeenAt  DateTime @default(now())
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -81,8 +93,14 @@ model Lobby {
   visibility LobbyVisibility @default(PRIVATE)
   status     LobbyStatus     @default(OPEN)
   maxPlayers Int             @default(4)
-  // Placeholder until games exist; becomes an enum/relation later.
+  // What this table is playing, or played last.
   gameType   String?
+  // The next game and when it starts: a countdown everyone sees, which the
+  // host can cancel (ADR-0007). Both null when nothing is queued.
+  nextGameType String?
+  startsAt     DateTime?
+  // "CPUs fill empty seats". Off is how two people play just each other.
+  cpuFill    Boolean         @default(true)
   createdAt  DateTime        @default(now())
   updatedAt  DateTime        @updatedAt
 
@@ -158,7 +176,16 @@ model LobbyMember {
   // Seat order drives player colors (chart-1..5, see design/art-direction.md).
   seat          Int
   role          LobbyRole      @default(PLAYER)
+  // Retired by ADR-0007: being here is being ready. Nothing reads or writes
+  // it any more; drop the column once no deployed version does either.
   ready         Boolean        @default(false)
+  // Last time this person's page said "still here", and how many of their
+  // turns in a row have run out. Together: lib/presence-rules.ts.
+  lastSeenAt    DateTime       @default(now())
+  missedTurns   Int            @default(0)
+  // Asked to miss the next game / missed the last one for lack of room.
+  sitOut        Boolean        @default(false)
+  benched       Boolean        @default(false)
   joinedAt      DateTime       @default(now())
 
   lobby Lobby @relation(fields: [lobbyId], references: [id], onDelete: Cascade)

@@ -4,7 +4,11 @@ import {
   getLobbyWithMembers,
   getRenderableGameSession,
   listGameMessages,
+  nextGameOf,
 } from "@/lib/lobbies";
+import { mayChat } from "@/lib/chat-rules";
+import { isAway } from "@/lib/presence-rules";
+import { canChoose } from "@/lib/roster-rules";
 import { getGameModule } from "@/lib/game/registry";
 import { decorateStandings } from "@/lib/game/session";
 import { getGame } from "@/lib/game/catalog";
@@ -34,9 +38,9 @@ export default async function GamePage({
     getOnboardedUser(),
     getLobbyWithMembers(id),
   ]);
-  if (!lobby || lobby.status === "CLOSED") redirect("/lobbies");
+  if (!lobby || lobby.status === "CLOSED") redirect("/dashboard");
   const me = lobby.members.find((m) => m.userId === user.id);
-  if (!me) redirect("/lobbies");
+  if (!me) redirect("/dashboard");
 
   // A just-finished session keeps rendering so the result modal can show
   // the standings — being yanked back to the room is the thing we're
@@ -54,10 +58,17 @@ export default async function GamePage({
   // Standings carry identities, so the client never reaches into game state
   // to name a player.
   const standings = decorateStandings(gameModule.standings(state), lobby.members);
+  const mine = standings.find((s) => s.memberId === me.id);
+  const stillIn = new Set(standings.filter((s) => !s.eliminated).map((s) => s.memberId));
+  // A request-time page: "now" is when this was asked for.
+  // eslint-disable-next-line react-hooks/purity
+  const now = Date.now();
 
   return (
     <GameScreen
       lobbyId={lobby.id}
+      code={lobby.code}
+      sessionId={session.id}
       gameType={session.gameType}
       gameName={game?.name ?? session.gameType}
       gameLogo={game?.logo ?? null}
@@ -71,6 +82,7 @@ export default async function GamePage({
         displayName: m.user?.displayName ?? null,
         avatarId: m.user?.avatarId ?? null,
         seat: m.seat,
+        away: isAway(m, now),
       }))}
       hostId={lobby.hostId}
       yourMemberId={me.id}
@@ -85,9 +97,17 @@ export default async function GamePage({
         detail: s.detail,
         eliminated: s.eliminated,
       }))}
-      youEliminated={
-        standings.find((s) => s.memberId === me.id)?.eliminated ?? false
-      }
+      you={{
+        playing: mine !== undefined && !mine.eliminated,
+        eliminated: mine?.eliminated ?? false,
+        away: isAway(me, now),
+        sitOut: me.sitOut,
+        canChoose: canChoose(lobby, user.id, now),
+        mayChat: mayChat(user, lobby),
+        guestGamesPlayed: user.isGuest ? user.gamesPlayed : null,
+      }}
+      cpuSeatFree={lobby.members.some((m) => m.isBot && stillIn.has(m.id))}
+      next={nextGameOf(lobby)}
       initialMessages={messages}
     />
   );

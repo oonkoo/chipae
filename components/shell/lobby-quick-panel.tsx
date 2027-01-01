@@ -25,7 +25,7 @@ import {
 import { useLobbyChannel } from "@/lib/realtime/client";
 import type { LobbyEvent } from "@/lib/realtime/events";
 import type { ChatMessage } from "@/app/(platform)/lobby/[id]/lobby-chat";
-import { JoinByCode } from "@/app/(platform)/lobbies/join-controls";
+import { JoinByCode } from "@/components/table/join-by-code";
 import { AvatarChip } from "@/components/avatar-chip";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

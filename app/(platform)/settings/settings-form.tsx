@@ -5,7 +5,9 @@ import {
   updateProfile,
   type ProfileUpdateState,
 } from "@/lib/actions/profile";
+import { shuffleName } from "@/lib/actions/play";
 import { AVATARS } from "@/lib/avatars";
+import { SaveProgressLink } from "@/components/table/save-progress";
 import { AvatarChip } from "@/components/avatar-chip";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,11 +17,13 @@ import { cn } from "@/lib/utils";
 export function SettingsForm({
   username,
   email,
+  isGuest,
   displayName,
   avatarId: initialAvatarId,
 }: {
   username: string;
-  email: string;
+  email: string | null;
+  isGuest: boolean;
   displayName: string;
   avatarId: string;
 }) {
@@ -31,7 +35,24 @@ export function SettingsForm({
 
   return (
     <form action={formAction} className="flex flex-col gap-8">
-      {/* Account (read-only, managed by Kinde) */}
+      {isGuest ? (
+        <section className="flex flex-col gap-4 rounded-xl border border-border bg-card/50 p-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex min-w-40 flex-1 flex-col">
+              <span className="text-xs text-muted-foreground">You&apos;re playing as</span>
+              <span className="font-heading text-xl text-foreground">{displayName}</span>
+            </div>
+            <Button type="submit" variant="secondary" formAction={shuffleName}>
+              Shuffle name
+            </Button>
+          </div>
+          <p className="text-sm text-muted-foreground">
+            Guests live in one browser. Make an account to choose your own name, keep your wins
+            if you lose this device, and add friends.
+          </p>
+          <SaveProgressLink variant="secondary" className="self-start" />
+        </section>
+      ) : (
       <section className="flex flex-col gap-3 rounded-xl border border-border bg-card/50 p-4">
         <h2 className="text-sm font-medium text-foreground">Account</h2>
         <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-sm">
@@ -45,6 +66,7 @@ export function SettingsForm({
           identity provider.
         </p>
       </section>
+      )}
 
       {/* Avatar */}
       <fieldset className="flex flex-col gap-3">
@@ -84,7 +106,8 @@ export function SettingsForm({
         )}
       </fieldset>
 
-      {/* Display name */}
+      {/* Display name — guests shuffle theirs instead */}
+      {!isGuest && (
       <div className="flex flex-col gap-2">
         <Label htmlFor="displayName">
           Display name{" "}
@@ -103,6 +126,7 @@ export function SettingsForm({
           </p>
         )}
       </div>
+      )}
 
       <div className="flex items-center gap-3">
         <Button type="submit" size="lg" disabled={submitting}>
@@ -114,6 +138,7 @@ export function SettingsForm({
       </div>
 
       {/* Danger zone stub */}
+      {!isGuest && (
       <section className="flex flex-col gap-2 rounded-xl border border-destructive/30 p-4">
         <h2 className="text-sm font-medium text-destructive">Leave the table</h2>
         <p className="text-xs text-muted-foreground">
@@ -124,6 +149,7 @@ export function SettingsForm({
           Delete account
         </Button>
       </section>
+      )}
     </form>
   );
 }

@@ -54,6 +54,11 @@ const stateSchema = z.object({
     )
     .nullable(),
   turnCount: z.number().int(),
+  /**
+   * When the current turn runs out (epoch ms). Null in hands dealt before the
+   * turn clock existed: those wait, as they always did, until the next move.
+   */
+  turnExpiresAt: z.number().nullable().default(null),
 });
 export type NunoState = z.infer<typeof stateSchema>;
 
@@ -163,6 +168,7 @@ export function dealGame(
     winnerId: null,
     placements: null,
     turnCount: 0,
+    turnExpiresAt: null,
   };
 }
 
@@ -481,6 +487,38 @@ export function applyUnoCall(state: NunoState, memberId: string): PlayResult {
   return { ok: true, state: next };
 }
 
+// ─── Turn clock ──────────────────────────────────────────────────────────────
+
+/**
+ * Stamp the deadline after a move. A new turn gets a full clock, and so does
+ * drawing a playable card: that is a fresh decision. Anything else (calling
+ * "Nuno!", someone else quitting) leaves the running clock alone.
+ */
+export function stampClock(
+  before: NunoState | null,
+  after: NunoState,
+  now: number
+): NunoState {
+  if (after.winnerId) return { ...after, turnExpiresAt: null };
+  const sameDecision =
+    before !== null &&
+    before.turnExpiresAt !== null &&
+    before.turnCount === after.turnCount &&
+    before.drawnCardId === after.drawnCardId;
+  return sameDecision ? after : restartClock(after, now);
+}
+
+/** A full turn from now, for whoever is up. */
+export function restartClock(state: NunoState, now: number): NunoState {
+  return { ...state, turnExpiresAt: now + NUNO_CONFIG.turnMs };
+}
+
+export function turnHasExpired(state: NunoState, now: number): boolean {
+  return (
+    !state.winnerId && state.turnExpiresAt !== null && now >= state.turnExpiresAt
+  );
+}
+
 // ─── Bot ─────────────────────────────────────────────────────────────────────
 
 export type BotMove =
@@ -535,6 +573,25 @@ export function chooseBotMove(
   };
 }
 
+/**
+ * The move made *for* a person who isn't there. Deliberately tamer than the
+ * CPU: it plays a matching card if there is one, but never spends a wild —
+ * those are theirs to choose. Otherwise it draws, and keeps what it drew.
+ */
+export function chooseAwayMove(
+  state: NunoState,
+  random: () => number = Math.random
+): BotMove {
+  const player = currentPlayer(state);
+  const playable = playableCardIds(state, player.id).filter(
+    (id) => player.hand.find((c) => c.id === id)!.color !== "wild"
+  );
+  if (playable.length > 0) {
+    return { kind: "play", cardId: playable[Math.floor(random() * playable.length)] };
+  }
+  return state.drawnCardId ? { kind: "pass" } : { kind: "draw" };
+}
+
 // ─── Per-viewer projection ───────────────────────────────────────────────────
 
 export type NunoView = {
@@ -562,6 +619,8 @@ export type NunoView = {
     eliminated?: boolean;
   }> | null;
   turnCount: number;
+  /** When the current turn runs out; the client counts down to it. */
+  turnExpiresAt: number | null;
 };
 
 /** What one seat is allowed to know — hands and deck stay server-side. */
@@ -590,5 +649,6 @@ export function viewFor(state: NunoState, memberId: string | null): NunoView {
     winnerId: state.winnerId,
     placements: state.placements,
     turnCount: state.turnCount,
+    turnExpiresAt: state.turnExpiresAt,
   };
 }

@@ -67,6 +67,8 @@ export async function sendFriendRequest(
   if (!other || !other.username) {
     return { ok: false, error: "Player not found" };
   }
+  if (viewer.isGuest) return { ok: false, error: "Save your progress to add friends" };
+  if (other.isGuest) return { ok: false, error: "They're playing as a guest for now" };
 
   // Pair lock makes the both-directions check and the insert atomic — the
   // ordered-pair unique index cannot stop A→B and B→A racing in.

@@ -21,6 +21,13 @@ export type GameDefinition = {
   cover: string | null;
   minPlayers: number;
   maxPlayers: number;
+  /** CPUs top the table up to this many when people don't fill it. */
+  cpuFill: number;
+  /**
+   * Short games repeat by themselves. After a long one the table is offered a
+   * short one instead, and everyone gets longer to step out (ADR-0007).
+   */
+  length: "short" | "long";
   available: boolean;
 };
 
@@ -34,6 +41,8 @@ export const GAME_CATALOG: GameDefinition[] = [
     cover: "/games/nuno/cover.png",
     minPlayers: NUNO_CONFIG.minPlayers,
     maxPlayers: NUNO_CONFIG.maxPlayers,
+    cpuFill: 4,
+    length: "short",
     available: true,
   },
   {
@@ -44,6 +53,8 @@ export const GAME_CATALOG: GameDefinition[] = [
     cover: "/games/empire-wars/cover.png",
     minPlayers: EMPIRE_WARS_CONFIG.minPlayers,
     maxPlayers: EMPIRE_WARS_CONFIG.maxPlayers,
+    cpuFill: 4,
+    length: "long",
     available: true,
   },
   {
@@ -54,6 +65,8 @@ export const GAME_CATALOG: GameDefinition[] = [
     cover: "/games/boom-heist/cover.png",
     minPlayers: BOOM_HEIST_CONFIG.minPlayers,
     maxPlayers: BOOM_HEIST_CONFIG.maxPlayers,
+    cpuFill: 4,
+    length: "short",
     available: true,
   },
 ];
@@ -64,4 +77,14 @@ export function getGame(id: string): GameDefinition | null {
 
 export function availableGames(): GameDefinition[] {
   return GAME_CATALOG.filter((g) => g.available);
+}
+
+/** What **Play** opens for somebody who hasn't played anything yet. */
+export const FIRST_GAME_ID = NUNO_CONFIG.gameType;
+
+/** What a table plays next if nobody chooses, or null if nothing fits. */
+export function nextGameAfter(gameType: string): GameDefinition | null {
+  const played = getGame(gameType);
+  if (played?.available && played.length === "short") return played;
+  return availableGames().find((g) => g.length === "short") ?? null;
 }

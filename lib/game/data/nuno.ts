@@ -19,6 +19,13 @@ export const NUNO_CONFIG = {
     wilds: 4,
     wild4s: 4,
   },
+  /**
+   * Turn clock. Without one, a single closed tab stops the table for good
+   * (docs/platform-v2, Phase 0).
+   */
+  turnMs: 30_000,
+  /** Spreads out the clients that all see the same deadline pass. */
+  turnJitterMaxMs: 1_000,
   /** Client-side bot pacing — bots feel like casual players. */
   botDelayMsMin: 1000,
   botDelayMsMax: 3000,

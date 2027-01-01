@@ -1,6 +1,7 @@
 # ADR-0004: Lobby as persistent group, games as a catalog
 
-**Status:** Accepted
+**Status:** Accepted. Changed by ADR-0007: Ready is gone, and leaving mid-game
+hands the seat to a CPU instead of eliminating it.
 **Date:** 2026-07-27
 **Extends:** ADR-0003 (Nuno) — the game itself is unchanged; this ADR
 restructures how games live inside the platform.

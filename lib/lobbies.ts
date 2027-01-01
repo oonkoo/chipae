@@ -1,6 +1,8 @@
 import "server-only";
 import { db } from "@/lib/db";
+import { getGame } from "@/lib/game/catalog";
 import type { WinLineupEntry } from "@/lib/game/session";
+import type { NextGame } from "@/components/table/use-next-game";
 
 // Pure rules live in lib/lobby-rules.ts (unit-tested without a database).
 export {
@@ -35,6 +37,22 @@ export async function getLobbyWithMembers(lobbyId: string) {
 export type LobbyWithMembers = NonNullable<
   Awaited<ReturnType<typeof getLobbyWithMembers>>
 >;
+
+/** The countdown to this table's next game, for `useNextGame`. */
+export function nextGameOf(lobby: {
+  status: string;
+  nextGameType: string | null;
+  startsAt: Date | null;
+}): NextGame | null {
+  const game = lobby.nextGameType ? getGame(lobby.nextGameType) : null;
+  if (!game || !lobby.startsAt || lobby.status !== "OPEN") return null;
+  return {
+    gameId: game.id,
+    name: game.name,
+    startsAt: lobby.startsAt.getTime(),
+    serverNow: Date.now(),
+  };
+}
 
 /** The user's current seat in any lobby that is not closed. */
 export async function getActiveMembership(userId: string) {
@@ -154,12 +172,13 @@ export async function listGameMessages(sessionId: string, limit = 100) {
 
 export async function listPublicLobbies() {
   return db.lobby.findMany({
-    where: { visibility: "PUBLIC", status: "OPEN" },
+    // A game already on is no reason to hide it: you take a CPU's seat.
+    where: { visibility: "PUBLIC", status: { not: "CLOSED" } },
     include: {
       host: {
         select: { username: true, displayName: true, avatarId: true },
       },
-      _count: { select: { members: true } },
+      _count: { select: { members: { where: { isBot: false } } } },
     },
     orderBy: { createdAt: "desc" },
     take: 30,

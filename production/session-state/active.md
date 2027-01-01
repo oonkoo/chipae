@@ -1,3 +1,22 @@
+# Session State — 2027-01-01 (Phase 0: guests, no Ready, TV table)
+
+**Phase 0's five steps are built** on branch `claude/phase-0-guests-no-ready`
+(ADR-0007). The plan is `docs/platform-v2/`.
+
+- **Deploy order matters:** apply migration `20270101130000_guests_and_presence`
+  to the cloud DB *before* this code goes live (`npm run db:cloud -- migrate
+  deploy`). It's additive, so the running version keeps working meanwhile.
+- Verified on a production build with local Postgres and no Kinde or Pusher:
+  play, join mid-game, win, automatic next game, sit out, away/back, pause,
+  leave, remove, host away, switching tables, all three games on `/tv`.
+  Guest → account was tested against the DB with Kinde's answer faked.
+- NOT verified: real Kinde sign-up from a guest, Pusher, a real phone or TV.
+- Left alone on purpose: Empire Wars still opens on its settings vote.
+- Next: three real groups (gate: two come back within a week), and the device
+  tests in `oonkoo/chipae-native`.
+
+---
+
 # Session State — 2027-01-01 (platform plan: React Native, TV, guests)
 
 **A plan only, no product code.** `docs/platform-v2/` holds six documents and a

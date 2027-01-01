@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { RiDoorOpenLine } from "@remixicon/react";
@@ -8,8 +8,19 @@ import {
   GameOverModal,
   type GameStanding,
 } from "@/components/game/game-over-modal";
+import {
+  cancelNextGame,
+  comeBack,
+  pickGame,
+  setSitOut,
+  takeCpuSeat,
+} from "@/lib/actions/games";
 import { useLobbyChannel } from "@/lib/realtime/client";
 import type { LobbyEvent } from "@/lib/realtime/events";
+import { ShareLinkButton } from "@/components/table/invite";
+import { SaveProgressNudge } from "@/components/table/save-progress";
+import { useAttendance } from "@/components/table/use-attendance";
+import { useNextGame, type NextGame } from "@/components/table/use-next-game";
 import { Button } from "@/components/ui/button";
 import { GameBoard } from "@/components/game/boards";
 import type { BoardMember } from "@/components/game/types";
@@ -20,6 +31,20 @@ import { useGameFullscreen } from "./use-game-fullscreen";
 
 // How long a new message shows in the folded chat box.
 const PEEK_MS = 4000;
+
+/** Where you stand in this game and at this table. */
+export type Viewer = {
+  /** Dealt in, and still in. */
+  playing: boolean;
+  eliminated: boolean;
+  /** We've been playing for you (ADR-0007). */
+  away: boolean;
+  sitOut: boolean;
+  canChoose: boolean;
+  mayChat: boolean;
+  /** Finished games, for a guest; null for an account. */
+  guestGamesPlayed: number | null;
+};
 
 /**
  * Full-screen game surface: the board owns the screen, and the game's chat
@@ -38,6 +63,8 @@ const PEEK_MS = 4000;
  */
 export function GameScreen({
   lobbyId,
+  code,
+  sessionId,
   gameType,
   gameName,
   gameLogo,
@@ -48,10 +75,16 @@ export function GameScreen({
   yourUsername,
   winnerId,
   standings,
-  youEliminated,
+  you,
+  cpuSeatFree,
+  next,
   initialMessages,
 }: {
   lobbyId: string;
+  /** The table's join code, for inviting people from in here. */
+  code: string;
+  /** Changes when the next game starts without leaving this screen. */
+  sessionId: string;
   gameType: string;
   gameName: string;
   gameLogo?: string | null;
@@ -65,16 +98,33 @@ export function GameScreen({
   winnerId: string | null;
   /** Finishing order, winner first, already decorated with identities. */
   standings: GameStanding[];
-  youEliminated: boolean;
+  you: Viewer;
+  /** A CPU is still playing: a watcher could take its seat. */
+  cpuSeatFree: boolean;
+  next: NextGame | null;
   initialMessages: ChatMessage[];
 }) {
   const router = useRouter();
-  const [messages, setMessages] = useState<ChatMessage[]>(initialMessages);
+  const [pending, startTransition] = useTransition();
+  useAttendance(lobbyId);
+  const secondsLeft = useNextGame(lobbyId, next);
+  // Live messages, tagged with the game they were said in: the next one starts
+  // on this same screen, and its chat starts empty.
+  const [live, setLive] = useState<{ sessionId: string; messages: ChatMessage[] }>({
+    sessionId,
+    messages: [],
+  });
+  const messages = [
+    ...initialMessages,
+    ...(live.sessionId === sessionId ? live.messages : []).filter(
+      (m) => !initialMessages.some((saved) => saved.id === m.id)
+    ),
+  ];
   const [chatOpen, setChatOpen] = useState(false);
   const [unread, setUnread] = useState(0);
   const [peek, setPeek] = useState<ChatMessage | null>(null);
-  // Dismissing keeps you on the finished table instead of bouncing out.
-  const [resultDismissed, setResultDismissed] = useState(false);
+  // Closed on *this* game's result; the next one gets its own.
+  const [dismissedSession, setDismissedSession] = useState<string | null>(null);
   // The realtime handler is long-lived; it reads open/closed from here.
   const chatOpenRef = useRef(false);
   const peekTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -87,11 +137,12 @@ export function GameScreen({
     (event: LobbyEvent) => {
       if (event.type === "chat-message") {
         if (event.scope !== "game") return; // lounge chat lives elsewhere
-        setMessages((prev) =>
-          prev.some((m) => m.id === event.id)
+        setLive((prev) => {
+          const said = prev.sessionId === sessionId ? prev.messages : [];
+          return said.some((m) => m.id === event.id)
             ? prev
-            : [...prev.slice(-99), event]
-        );
+            : { sessionId, messages: [...said.slice(-99), event] };
+        });
         // Folded: count it and flash it inside the chat box — never over
         // the board.
         if (!chatOpenRef.current && event.username !== yourUsername) {
@@ -101,12 +152,12 @@ export function GameScreen({
           peekTimer.current = setTimeout(() => setPeek(null), PEEK_MS);
         }
       } else if (event.type === "lobby-closed") {
-        router.push("/lobbies");
+        router.push("/dashboard");
       } else {
         router.refresh();
       }
     },
-    [router, yourUsername]
+    [router, yourUsername, sessionId]
   );
   useLobbyChannel(lobbyId, onEvent);
 
@@ -143,8 +194,15 @@ export function GameScreen({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  // No auto-redirect: the hand stays on screen behind the result modal
-  // until the player decides to leave.
+  function run(action: () => Promise<unknown>) {
+    startTransition(async () => {
+      await action();
+      router.refresh();
+    });
+  }
+
+  const finished = winnerId !== null;
+  const watching = !finished && !you.playing;
 
   return (
     // The whole visible viewport, never scrolling. Below `lg` the dock row
@@ -164,6 +222,8 @@ export function GameScreen({
           z-indexes inside it, so the chat sheet always lands on top. */}
       <div className="isolate min-h-0 min-w-0 [grid-area:board]">
         <GameBoard
+          // A new game is a new board: nothing carries over.
+          key={sessionId}
           gameType={gameType}
           lobbyId={lobbyId}
           view={view}
@@ -172,10 +232,37 @@ export function GameScreen({
         />
       </div>
 
-      {/* Out of the hand, there's nothing left to focus on — so the way
-          back is in plain sight rather than behind the menu. */}
-      {youEliminated && (
-        <div className="relative z-30 mr-2 flex items-center [grid-area:status] lg:mr-0">
+      {/* We stopped waiting for you. One touch anywhere and it's yours again. */}
+      {you.playing && you.away && !finished && (
+        <button
+          type="button"
+          disabled={pending}
+          onClick={() => run(() => comeBack(lobbyId))}
+          className="relative z-20 flex cursor-pointer flex-col items-center justify-center gap-4 rounded-3xl bg-background/80 p-6 text-center backdrop-blur-sm [grid-area:board]"
+        >
+          <span className="font-heading text-3xl text-foreground">Still there?</span>
+          <span className="max-w-xs text-sm text-muted-foreground">
+            You missed a couple of turns, so we&apos;ve been making safe moves for you.
+          </span>
+          <span className="rounded-4xl bg-primary px-6 py-3 font-heading text-lg text-primary-foreground">
+            {pending ? "One moment…" : "I'm back"}
+          </span>
+        </button>
+      )}
+
+      {/* Nothing to play means nothing to focus on — so what you can do instead
+          is in plain sight rather than behind the menu. */}
+      {watching && (
+        <div className="relative z-30 mr-2 flex items-center gap-1 [grid-area:status] lg:mr-0">
+          {cpuSeatFree && !you.eliminated && (
+            <Button
+              size="sm"
+              disabled={pending}
+              onClick={() => run(() => takeCpuSeat(lobbyId))}
+            >
+              Take a CPU&apos;s seat
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="sm"
@@ -184,9 +271,9 @@ export function GameScreen({
               <Link href={`/lobby/${lobbyId}`}>
                 <RiDoorOpenLine data-icon="inline-start" />
                 <span className="max-sm:hidden">
-                  You&apos;re out · Back to lobby
+                  {you.eliminated ? "You're out · Back to the table" : "Back to the table"}
                 </span>
-                <span className="sm:hidden">Lobby</span>
+                <span className="sm:hidden">Table</span>
               </Link>
             }
           />
@@ -195,6 +282,8 @@ export function GameScreen({
 
       <GameChat
         lobbyId={lobbyId}
+        code={code}
+        mayChat={you.mayChat}
         gameName={gameName}
         gameLogo={gameLogo}
         messages={messages}
@@ -203,23 +292,80 @@ export function GameScreen({
         onClose={closeChat}
         unread={unread}
         peek={peek}
-        youEliminated={youEliminated}
+        watching={!you.playing}
         fullscreen={fullscreen}
         inputRef={inputRef}
       />
 
       {/* The hand stays visible behind this — nothing closes on its own. */}
       <GameOverModal
-        open={!!winnerId && !resultDismissed}
+        open={finished && dismissedSession !== sessionId}
         gameName={gameName}
         gameLogo={gameLogo}
         standings={standings}
         youId={yourMemberId}
         onClose={() => {
-          setResultDismissed(true);
+          setDismissedSession(sessionId);
           router.push(`/lobby/${lobbyId}`);
         }}
-      />
+      >
+        {you.guestGamesPlayed !== null && (
+          <SaveProgressNudge gamesPlayed={you.guestGamesPlayed} />
+        )}
+        {next ? (
+          <div className="flex flex-col gap-3">
+            <p className="text-center text-sm text-muted-foreground" aria-live="polite">
+              {you.sitOut ? "Sitting out " : "Next: "}
+              <span className="font-medium text-foreground">{next.name}</span>
+              {secondsLeft !== null && (
+                <>
+                  {" "}
+                  in <span className="font-mono text-primary tabular-nums">{secondsLeft}s</span>
+                </>
+              )}
+            </p>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button
+                variant="secondary"
+                disabled={pending}
+                onClick={() => run(() => setSitOut(lobbyId, !you.sitOut))}
+              >
+                {you.sitOut ? "Deal me in" : "Sit this one out"}
+              </Button>
+              {you.canChoose && (
+                <Button
+                  variant="secondary"
+                  disabled={pending}
+                  onClick={() =>
+                    startTransition(async () => {
+                      await cancelNextGame(lobbyId);
+                      router.push(`/lobby/${lobbyId}`);
+                    })
+                  }
+                >
+                  Pick another game
+                </Button>
+              )}
+              <ShareLinkButton code={code} variant="ghost">
+                Invite someone
+              </ShareLinkButton>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap justify-center gap-2">
+            {you.canChoose && (
+              <Button disabled={pending} onClick={() => run(() => pickGame(lobbyId, gameType))}>
+                Play again
+              </Button>
+            )}
+            <Button
+              variant="secondary"
+              nativeButton={false}
+              render={<Link href={`/lobby/${lobbyId}`}>Back to the table</Link>}
+            />
+          </div>
+        )}
+      </GameOverModal>
     </main>
   );
 }

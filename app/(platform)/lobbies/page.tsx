@@ -1,15 +1,15 @@
 import { redirect } from "next/navigation";
 import { getOnboardedUser } from "@/lib/user";
-import { getActiveMembership, listPublicLobbies, LOBBY_LIMITS } from "@/lib/lobbies";
+import { getActiveMembership, listPublicLobbies } from "@/lib/lobbies";
 import { createLobby } from "@/lib/actions/lobbies";
 import { AvatarChip } from "@/components/avatar-chip";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { JoinByCode, JoinPublicButton } from "./join-controls";
+import { JoinByCode, JoinPublicButton } from "@/components/table/join-by-code";
 
-export const metadata = { title: "Lobbies" };
+export const metadata = { title: "Tables" };
 
 export default async function LobbiesPage() {
   const user = await getOnboardedUser();
@@ -25,9 +25,9 @@ export default async function LobbiesPage() {
   return (
     <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-10 px-6 py-12">
       <div>
-        <h1 className="font-heading text-3xl text-foreground">Lobbies</h1>
+        <h1 className="font-heading text-3xl text-foreground">Tables</h1>
         <p className="text-sm text-muted-foreground">
-          Open a lobby or find one that&apos;s dealing.
+          Open one for your friends, or find one with a seat free.
         </p>
       </div>
 
@@ -35,48 +35,28 @@ export default async function LobbiesPage() {
         {/* Open a lobby */}
         <Card>
           <CardContent className="flex flex-col gap-4 p-5">
-            <h2 className="font-heading text-lg">Open a lobby</h2>
+            <h2 className="font-heading text-lg">Open a table</h2>
             <form action={createLobby} className="flex flex-col gap-3">
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="lobby-name">Lobby name</Label>
+                <Label htmlFor="lobby-name">Table name</Label>
                 <Input
                   id="lobby-name"
                   name="name"
                   maxLength={40}
-                  placeholder={`${user.username}'s lobby`}
+                  placeholder={`${user.displayName || user.username}'s table`}
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="lobby-visibility">Visibility</Label>
-                  <select
-                    id="lobby-visibility"
-                    name="visibility"
-                    defaultValue="PRIVATE"
-                    className="h-9 rounded-lg border border-input bg-input/30 px-2 text-sm"
-                  >
-                    <option value="PRIVATE">Private (code only)</option>
-                    <option value="PUBLIC">Public (listed)</option>
-                  </select>
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="lobby-max">Seats</Label>
-                  <select
-                    id="lobby-max"
-                    name="maxPlayers"
-                    defaultValue={LOBBY_LIMITS.defaultPlayers}
-                    className="h-9 rounded-lg border border-input bg-input/30 px-2 text-sm"
-                  >
-                    {Array.from(
-                      { length: LOBBY_LIMITS.maxPlayers - LOBBY_LIMITS.minPlayers + 1 },
-                      (_, i) => i + LOBBY_LIMITS.minPlayers
-                    ).map((n) => (
-                      <option key={n} value={n}>
-                        {n} seats
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="lobby-visibility">Who can join</Label>
+                <select
+                  id="lobby-visibility"
+                  name="visibility"
+                  defaultValue="PRIVATE"
+                  className="h-9 rounded-lg border border-input bg-input/30 px-2 text-sm"
+                >
+                  <option value="PRIVATE">People with the link</option>
+                  <option value="PUBLIC">Anyone (it&apos;s listed)</option>
+                </select>
               </div>
               <Button type="submit" size="lg">
                 Deal me in
@@ -90,7 +70,7 @@ export default async function LobbiesPage() {
           <CardContent className="flex h-full flex-col gap-4 p-5">
             <h2 className="font-heading text-lg">Have a code?</h2>
             <p className="text-sm text-muted-foreground">
-              Punch in the 6-character lobby code a friend shared.
+              Punch in the 6-character code a friend shared.
             </p>
             <JoinByCode />
           </CardContent>
@@ -99,10 +79,10 @@ export default async function LobbiesPage() {
 
       {/* Public lobbies */}
       <section className="flex flex-col gap-3">
-        <h2 className="text-sm font-medium text-foreground">Open lobbies</h2>
+        <h2 className="text-sm font-medium text-foreground">Open tables</h2>
         {publicLobbies.length === 0 ? (
           <div className="rounded-xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
-            No public lobbies right now — open one and leave the door open.
+            No public tables right now. Open one and leave the door open.
           </div>
         ) : (
           <ul className="flex flex-col gap-2">
@@ -117,7 +97,7 @@ export default async function LobbiesPage() {
                     {lobby.name}
                   </span>
                   <span className="text-xs text-muted-foreground">
-                    hosted by @{lobby.host.username} · {lobby._count.members}/
+                    hosted by {lobby.host.displayName || `@${lobby.host.username}`} · {lobby._count.members}/
                     {lobby.maxPlayers} seated
                   </span>
                 </div>

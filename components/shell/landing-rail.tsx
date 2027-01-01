@@ -1,14 +1,11 @@
-import { RegisterLink } from "@kinde-oss/kinde-auth-nextjs/components";
 import {
   RiChat3Line,
   RiEyeOffLine,
   RiUserAddLine,
   type RemixiconComponentType,
 } from "@remixicon/react";
-import { Button } from "@/components/ui/button";
-
-/** Join codes are six of [A-Z2-9] (codeSchema in lib/actions/lobbies.ts). */
-const CODE_LENGTH = 6;
+import { JoinByCode } from "@/components/table/join-by-code";
+import { PlayButton } from "@/components/table/play-button";
 
 /**
  * The crew layer — live, and mentioned nowhere else on the page. The
@@ -35,41 +32,6 @@ const CREW: { icon: RemixiconComponentType; text: React.ReactNode }[] = [
   },
 ];
 
-/**
- * A blank claim ticket — the join-code motif from design/art-direction.md,
- * with the perforation and empty mono slots. Deliberately not an input: the
- * code can only be redeemed once you're signed in, and a box that swallows
- * what you type and then loses it would be worse than an honest blank.
- */
-function CodeTicket() {
-  return (
-    <div
-      aria-hidden
-      className="relative overflow-hidden rounded-xl border border-dashed border-primary/40 bg-background/50 px-2.5 pt-2 pb-3"
-    >
-      {/* Gold breathing under the slots, so the ticket reads warm not dead */}
-      <span className="pointer-events-none absolute inset-x-5 bottom-1.5 h-7 rounded-full bg-primary/15 blur-lg motion-safe:animate-pulse" />
-
-      <p className="text-center font-mono text-[9px] tracking-[0.22em] text-muted-foreground uppercase">
-        Lobby code
-      </p>
-
-      <span className="mt-1.5 mb-2 block border-t border-dashed border-border" />
-
-      <div className="relative flex justify-center gap-1">
-        {Array.from({ length: CODE_LENGTH }, (_, i) => (
-          <span
-            key={i}
-            className="flex size-6 items-center justify-center rounded border border-dashed border-primary/30 bg-card/70 font-mono text-xs text-primary/40"
-          >
-            ·
-          </span>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 function Heading({ children }: { children: React.ReactNode }) {
   return <h2 className="font-heading text-sm text-foreground">{children}</h2>;
 }
@@ -81,8 +43,7 @@ function Heading({ children }: { children: React.ReactNode }) {
  * The centre column already sells the table (seats, live counts, Nuno, how it
  * works), so this rail carries none of that. It covers the arrival the page has
  * nothing for — someone a friend just sent a code to — names the crew layer the
- * page only alludes to, and keeps a sign-up path on screen after the hero CTA
- * scrolls away.
+ * page only alludes to, and keeps Play on screen after the hero scrolls away.
  *
  * Both actions are secondary variants: the gold chip is spent in the hero, one
  * per view (design/art-direction.md).
@@ -92,20 +53,10 @@ export function LandingRail() {
     <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col gap-5 overflow-y-auto border-l border-border bg-card/40 p-4 xl:flex">
       <section className="flex flex-col gap-2.5">
         <Heading>Got a code?</Heading>
-        <CodeTicket />
         <p className="text-xs leading-relaxed text-muted-foreground">
-          A friend&apos;s code drops you straight at their table.
+          It drops you straight at their table. No account needed.
         </p>
-        <Button
-          variant="secondary"
-          size="sm"
-          nativeButton={false}
-          render={
-            <RegisterLink postLoginRedirectURL="/lobbies">
-              Join a table
-            </RegisterLink>
-          }
-        />
+        <JoinByCode />
       </section>
 
       <section className="flex flex-col gap-2.5 border-t border-border/60 pt-5">
@@ -128,12 +79,7 @@ export function LandingRail() {
 
       <section className="flex flex-col gap-2.5 border-t border-border/60 pt-5">
         <Heading>Your seat&apos;s still open.</Heading>
-        <Button
-          variant="secondary"
-          size="sm"
-          nativeButton={false}
-          render={<RegisterLink>Take a seat</RegisterLink>}
-        />
+        <PlayButton variant="secondary" size="sm" />
       </section>
     </aside>
   );

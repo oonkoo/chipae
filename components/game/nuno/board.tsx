@@ -27,6 +27,7 @@ import {
   prefersReducedMotion,
   type Flight,
 } from "@/components/game/card-flight";
+import { TurnClock } from "@/components/game/turn-clock";
 import type { BoardMember } from "@/components/game/types";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -34,7 +35,7 @@ import { cn } from "@/lib/utils";
 type Seat = NunoView["players"][number];
 
 /** Where opponents sit, by how many there are — you always hold the south seat. */
-type Slot = "left" | "top-left" | "top" | "top-right" | "right";
+type Slot = "left" | "top-left" | "top" | "top-right" | "right" | "bottom";
 
 // The south edge is always yours, so opponents fill the north half first.
 const SLOTS_BY_COUNT: Record<number, Slot[]> = {
@@ -44,6 +45,8 @@ const SLOTS_BY_COUNT: Record<number, Slot[]> = {
   3: ["left", "top", "right"],
   4: ["left", "top-left", "top-right", "right"],
   5: ["left", "top-left", "top", "top-right", "right"],
+  // Only a screen nobody plays from — a TV — ever shows all six.
+  6: ["left", "top-left", "top", "top-right", "right", "bottom"],
 };
 
 const SLOT_POSITION: Record<Slot, string> = {
@@ -52,6 +55,7 @@ const SLOT_POSITION: Record<Slot, string> = {
   top: "top-3 left-1/2 -translate-x-1/2",
   "top-right": "top-3 right-[6%] sm:right-[14%]",
   right: "top-[38%] right-2 -translate-y-1/2 sm:right-4",
+  bottom: "bottom-3 left-1/2 -translate-x-1/2",
 };
 
 /** Side seats stack their fan vertically; north seats fan across. */
@@ -61,6 +65,7 @@ const SLOT_IS_SIDE: Record<Slot, boolean> = {
   top: false,
   "top-right": false,
   right: true,
+  bottom: false,
 };
 
 function OpponentSeat({
@@ -212,15 +217,18 @@ export function NunoBoard({
     run(() => submitMove(lobbyId, next));
   }
 
-  // Bot driver: when a CPU (or a departed seat) is up, any client may ask
-  // the server to advance it after a casual 1–3s pause. The server ignores
-  // duplicate or stale calls, so racing clients are harmless.
-  const currentIsBot = (() => {
+  // Bot driver: when nobody is there to play the seat that's up — a CPU, a
+  // departed seat, someone away — any player's client may ask the server to
+  // advance it after a casual 1–3s pause. The server ignores duplicate or
+  // stale calls, so racing clients are harmless. A screen with no seat of its
+  // own (a TV, someone sitting out) only watches.
+  const currentIsAuto = (() => {
     const member = byId.get(view.currentMemberId);
-    return !member || member.isBot;
+    return !member || member.isBot || member.away;
   })();
+  const watching = view.yourMemberId === null;
   useEffect(() => {
-    if (!currentIsBot || view.winnerId) return;
+    if (!currentIsAuto || view.winnerId || watching) return;
     const delay =
       NUNO_CONFIG.botDelayMsMin +
       Math.random() * (NUNO_CONFIG.botDelayMsMax - NUNO_CONFIG.botDelayMsMin);
@@ -245,13 +253,28 @@ export function NunoBoard({
     // the deps the driver would never fire again and the table would sit
     // frozen mid-turn.
   }, [
-    currentIsBot,
+    currentIsAuto,
+    watching,
     view.turnCount,
     view.deckCount,
     view.winnerId,
+    view.turnExpiresAt,
     lobbyId,
     router,
   ]);
+
+  // Serverless has no clock, so a turn only runs out because a client says so.
+  // The server checks it against its own; jitter spreads the callers out.
+  useEffect(() => {
+    if (view.winnerId || watching || view.turnExpiresAt === null) return;
+    const wait =
+      Math.max(0, view.turnExpiresAt - Date.now()) +
+      Math.random() * NUNO_CONFIG.turnJitterMaxMs;
+    const timer = setTimeout(() => {
+      void advanceBot(lobbyId).then(() => router.refresh());
+    }, wait);
+    return () => clearTimeout(timer);
+  }, [view.turnExpiresAt, view.winnerId, watching, lobbyId, router]);
 
   function memberLabel(memberId: string): string {
     const member = byId.get(memberId);
@@ -447,7 +470,7 @@ export function NunoBoard({
     meIndex >= 0
       ? [...view.players.slice(meIndex + 1), ...view.players.slice(0, meIndex)]
       : view.players;
-  const slots = SLOTS_BY_COUNT[Math.min(opponents.length, 5)] ?? [];
+  const slots = SLOTS_BY_COUNT[Math.min(opponents.length, 6)] ?? [];
   const activeColor = NUNO_COLOR_VAR[view.activeColor];
 
   // Nothing playable on your turn means the only move is to draw — say so
@@ -462,7 +485,7 @@ export function NunoBoard({
   // action closes this window and costs you two cards, so the call button
   // takes over the status slot until it's resolved.
   const owesNuno =
-    !view.winnerId && view.pendingUnoMemberId === view.yourMemberId;
+    !view.winnerId && !watching && view.pendingUnoMemberId === view.yourMemberId;
 
   // Purely derived: the moment the deck count moves, the draw has landed
   // and the placeholder retires itself — no timers, no stale state.
@@ -625,13 +648,20 @@ export function NunoBoard({
           ) : (
             <span
               className={cn(
-                "rounded-full border px-3 py-1 text-xs whitespace-nowrap backdrop-blur-sm transition-colors",
+                "flex items-center gap-2 rounded-full border px-3 py-1 text-xs whitespace-nowrap backdrop-blur-sm transition-colors",
                 yourTurn && !view.winnerId
                   ? "border-primary/60 bg-primary/15 font-medium text-foreground"
                   : "border-white/10 bg-background/60 text-muted-foreground"
               )}
             >
               {status}
+              {!view.winnerId && !currentIsAuto && view.turnExpiresAt !== null && (
+                <TurnClock
+                  key={view.turnExpiresAt}
+                  until={view.turnExpiresAt}
+                  className="text-xs"
+                />
+              )}
             </span>
           )}
         </div>
@@ -683,7 +713,10 @@ export function NunoBoard({
               </span>
             </div>
 
-            <ul className="flex items-end justify-center px-4">
+            {/* Cards keep their size and give up their *slot* instead: past
+                the width of the screen, each one tucks under the next. The
+                last never shrinks, so the whole hand is always reachable. */}
+            <ul className="flex w-full items-end justify-center px-4">
               {view.yourHand.map((card, i) => {
                 const playable =
                   !pending &&
@@ -699,7 +732,7 @@ export function NunoBoard({
                       else handCardRefs.current.delete(card.id);
                     }}
                     className={cn(
-                      "relative transition-[width,margin,opacity] duration-200 ease-out",
+                      "relative min-w-0 shrink transition-[width,margin,opacity] duration-200 ease-out last:shrink-0",
                       // Small hands breathe; big hands fan tighter to fit.
                       i > 0 &&
                         (view.yourHand.length > 12

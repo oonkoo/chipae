@@ -35,7 +35,7 @@ export function notificationText(type: string, payload: Payload): {
         text: from
           ? `@${from} saved you a seat${code ? ` — lobby ${code}` : ""}`
           : "Lobby invite",
-        href: code ? `/lobby/join/${code}` : "/lobbies",
+        href: code ? `/join/${code}` : "/dashboard",
       };
     }
     default:

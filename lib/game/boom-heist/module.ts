@@ -7,6 +7,7 @@ import {
   boomMoveSchema,
   dealGame,
   parseState,
+  restartClock,
   standingsOrder,
   unplanned,
   viewFor,
@@ -50,7 +51,10 @@ export const boomHeistModule: GameModule<BoomState, BoomView, BoomMove> = {
    */
   currentMemberId: (state) => unplanned(state)[0]?.id ?? null,
 
+  waitingOn: (state) => unplanned(state).map((p) => p.id),
+
   winnerId: (state) => state.winnerId,
   standings,
   turnExpired: (state, now) => !state.winnerId && now >= state.turnExpiresAt,
+  restartClock,
 };

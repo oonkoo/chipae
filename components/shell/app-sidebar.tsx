@@ -3,11 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import {
-  LoginLink,
-  LogoutLink,
-  RegisterLink,
-} from "@kinde-oss/kinde-auth-nextjs/components";
+import { LoginLink, LogoutLink } from "@kinde-oss/kinde-auth-nextjs/components";
 import {
   RiDiceLine,
   RiGroupLine,
@@ -20,8 +16,11 @@ import {
   type RemixiconComponentType,
 } from "@remixicon/react";
 import { ChipaeLogo } from "@/components/chipae-logo";
+import { PlayButton } from "@/components/table/play-button";
+import { SaveProgressLink } from "@/components/table/save-progress";
 import { Button } from "@/components/ui/button";
 import { isGameRoute } from "@/components/shell/in-game";
+import { playNow } from "@/lib/actions/play";
 import { GAME_CATALOG } from "@/lib/game/catalog";
 import { cn } from "@/lib/utils";
 
@@ -35,7 +34,7 @@ type NavItem = {
 
 const PLAY_ITEMS: NavItem[] = [
   { href: "/dashboard", label: "Home", icon: RiHome5Line },
-  { href: "/lobbies", label: "Lobbies", icon: RiStackLine, match: ["/lobby"] },
+  { href: "/lobbies", label: "Tables", icon: RiStackLine, match: ["/lobby"] },
 ];
 
 const SOCIAL_ITEMS: NavItem[] = [
@@ -71,10 +70,16 @@ function NavRow({ item, active }: { item: NavItem; active: boolean }) {
 
 /**
  * Left rail of the lounge shell. `username` null = signed-out variant
- * (landing page): same destinations (the proxy routes them through sign-in),
- * auth CTAs in the footer.
+ * (landing page), with Play and sign-in in the footer. A guest has nothing to
+ * log out of, so theirs offers to save their progress instead.
  */
-export function AppSidebar({ username }: { username: string | null }) {
+export function AppSidebar({
+  username,
+  isGuest = false,
+}: {
+  username: string | null;
+  isGuest?: boolean;
+}) {
   const pathname = usePathname();
 
   // Games play full screen — the shell steps aside (ADR-0004).
@@ -124,11 +129,12 @@ export function AppSidebar({ username }: { username: string | null }) {
         <SectionLabel>Games</SectionLabel>
         {GAME_CATALOG.map((game) =>
           game.available ? (
-            <Link
-              key={game.id}
-              href="/lobbies"
-              title={`${game.tagline} (${game.minPlayers}–${game.maxPlayers} players)`}
-              className="flex items-center gap-3 rounded-xl px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            <form key={game.id} action={playNow}>
+            <input type="hidden" name="game" value={game.id} />
+            <button
+              type="submit"
+              title={`Play ${game.name}: ${game.tagline}`}
+              className="flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
               {game.logo ? (
                 <Image
@@ -143,7 +149,8 @@ export function AppSidebar({ username }: { username: string | null }) {
                 <RiDiceLine className="size-4.5 shrink-0" />
               )}
               {game.name}
-            </Link>
+            </button>
+            </form>
           ) : (
             <span
               key={game.id}
@@ -170,7 +177,14 @@ export function AppSidebar({ username }: { username: string | null }) {
       </nav>
 
       <div className="flex flex-col gap-2 border-t border-border p-4">
-        {username ? (
+        {username && isGuest ? (
+          <>
+            <SaveProgressLink variant="secondary" />
+            <p className="text-center text-[11px] text-muted-foreground">
+              You&apos;re playing as a guest
+            </p>
+          </>
+        ) : username ? (
           <Button
             variant="ghost"
             size="sm"
@@ -187,11 +201,7 @@ export function AppSidebar({ username }: { username: string | null }) {
           <>
             {/* Secondary: the rail persists across views, so the gold chip
                 stays reserved for each page's own primary action. */}
-            <Button
-              variant="secondary"
-              nativeButton={false}
-              render={<RegisterLink>Take a seat</RegisterLink>}
-            />
+            <PlayButton variant="secondary" />
             <Button
               variant="ghost"
               size="sm"

@@ -42,5 +42,8 @@ export const RATE = {
   chat: { limit: 15, windowMs: 10_000 },
   invite: { limit: 20, windowMs: 60_000 },
   createLobby: { limit: 10, windowMs: 60_000 },
-  joinCode: { limit: 15, windowMs: 60_000 },
+  /** Per address, so a whole party on one Wi-Fi can arrive together. */
+  joinCode: { limit: 40, windowMs: 60_000 },
+  /** Per address. Roomy, because a café or a campus shares one. */
+  guest: { limit: 40, windowMs: 10 * 60_000 },
 } as const;

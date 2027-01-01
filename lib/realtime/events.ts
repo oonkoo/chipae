@@ -28,11 +28,10 @@ export type UserEvent = z.infer<typeof userEventSchema>;
 export const lobbyEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("member-joined"), username: z.string() }),
   z.object({ type: z.literal("member-left"), username: z.string() }),
-  z.object({
-    type: z.literal("ready-changed"),
-    memberId: z.string(),
-    ready: z.boolean(),
-  }),
+  /** Someone came back, or is sitting one out. */
+  z.object({ type: z.literal("attendance-changed") }),
+  /** A game was picked, called off, or is about to start itself. */
+  z.object({ type: z.literal("next-changed") }),
   z.object({ type: z.literal("host-changed"), newHostUsername: z.string() }),
   z.object({ type: z.literal("bots-changed") }),
   z.object({ type: z.literal("settings-changed") }),

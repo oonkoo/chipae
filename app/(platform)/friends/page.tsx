@@ -9,9 +9,28 @@ import { AvatarChip } from "@/components/avatar-chip";
 import { FriendActionButton } from "@/components/friend-action-button";
 import { PresenceDot } from "@/components/presence-dot";
 import { FriendSearch } from "./friend-search";
+import { SaveProgressLink } from "@/components/table/save-progress";
 import { UnblockButton } from "./unblock-button";
 
 export const metadata = { title: "Friends" };
+
+/** Friends need an account to hang on to; playing with them doesn't. */
+function GuestFriends() {
+  return (
+    <main className="mx-auto flex w-full max-w-xl flex-1 flex-col items-start justify-center gap-5 px-6 py-12">
+      <h1 className="font-heading text-3xl text-foreground">Keep the people you play with</h1>
+      <p className="text-muted-foreground">
+        With an account you can add friends, see who&apos;s around, and invite them straight to
+        your table. Everything you&apos;ve won comes with you.
+      </p>
+      <SaveProgressLink size="lg">Make an account</SaveProgressLink>
+      <p className="text-sm text-muted-foreground">
+        To play with someone right now you don&apos;t need one: open a table and send them the
+        link.
+      </p>
+    </main>
+  );
+}
 
 export default async function FriendsPage({
   searchParams,
@@ -19,6 +38,7 @@ export default async function FriendsPage({
   searchParams: Promise<{ q?: string }>;
 }) {
   const user = await getOnboardedUser();
+  if (user.isGuest) return <GuestFriends />;
   const { q } = await searchParams;
   const [friends, requests, blocked] = await Promise.all([
     listFriends(user.id),

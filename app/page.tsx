@@ -1,18 +1,17 @@
 import Image from "next/image";
 import Link from "next/link";
-import {
-  LoginLink,
-  RegisterLink,
-} from "@kinde-oss/kinde-auth-nextjs/components";
+import { LoginLink } from "@kinde-oss/kinde-auth-nextjs/components";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
-import { getOptionalKindeUser } from "@/lib/auth";
+import { getOptionalUser } from "@/lib/user";
 import { Button } from "@/components/ui/button";
 import { ChipaeLogo } from "@/components/chipae-logo";
 import { AvatarChip } from "@/components/avatar-chip";
 import { NunoCardFace } from "@/components/game/nuno-card";
 import { AppSidebar } from "@/components/shell/app-sidebar";
 import { LandingRail } from "@/components/shell/landing-rail";
+import { JoinByCode } from "@/components/table/join-by-code";
+import { PlayButton } from "@/components/table/play-button";
 import { availableGames } from "@/lib/game/catalog";
 import type { NunoCard } from "@/lib/game/nuno/rules";
 
@@ -38,16 +37,16 @@ const HAND: NunoCard[] = [
 
 const STEPS = [
   {
-    title: "Add your friends",
-    body: "Find people by username and build your table crew.",
+    title: "Tap Play",
+    body: "No account, no form. You're dealt in with CPUs in a few seconds.",
   },
   {
-    title: "Open a lobby",
-    body: "Create a lobby, share the code, fill empty seats with CPUs.",
+    title: "Share the link",
+    body: "Friends open it and take a CPU's seat, even halfway through a game.",
   },
   {
-    title: "Play",
-    body: "With friends, with strangers, or against the house.",
+    title: "Keep going",
+    body: "The next game starts by itself. Put the table on a TV and play from your phones.",
   },
 ];
 
@@ -57,11 +56,16 @@ const STEPS = [
 // machine can't reach it (and would otherwise ship frozen counts).
 export const dynamic = "force-dynamic";
 
-export default async function LandingPage() {
-  const kindeUser = await getOptionalKindeUser();
-  if (kindeUser) {
+export default async function LandingPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ error?: string }>;
+}) {
+  // Accounts and guests alike: whoever we already know goes straight home.
+  if (await getOptionalUser()) {
     redirect("/dashboard");
   }
+  const { error: playError } = await searchParams;
 
   // The hero counts are decoration. This is the front door for people who
   // aren't signed in, so it must still open if the database is unreachable
@@ -70,7 +74,7 @@ export default async function LandingPage() {
   let openTables = 0;
   try {
     [playerCount, openTables] = await Promise.all([
-      db.user.count({ where: { username: { not: null } } }),
+      db.user.count({ where: { username: { not: null }, isGuest: false } }),
       db.lobby.count({ where: { visibility: "PUBLIC", status: "OPEN" } }),
     ]);
   } catch (error) {
@@ -134,8 +138,8 @@ export default async function LandingPage() {
                   Your table is ready.
                 </h1>
                 <p className="mx-auto max-w-lg text-lg text-pretty text-muted-foreground">
-                  Add your friends, open a lobby, and play — humans or CPUs,
-                  any hour.
+                  One tap and you&apos;re playing. Send a link and your friends
+                  are too.
                 </p>
               </div>
 
@@ -168,18 +172,22 @@ export default async function LandingPage() {
                     />
                     {/* The empty chair is the call to action — the one gold
                         moment on this page (design/art-direction.md). */}
-                    <Button
+                    <PlayButton
                       variant="outline"
-                      nativeButton={false}
-                      className="relative h-14 rounded-full border-2 border-dashed border-primary bg-primary/15 px-7 font-heading text-lg text-primary shadow-[0_0_0_4px_color-mix(in_oklch,var(--primary),transparent_88%)] hover:bg-primary/25 hover:text-primary"
-                      render={<RegisterLink>Take a seat</RegisterLink>}
+                      className="relative h-14 rounded-full border-2 border-dashed border-primary bg-primary/15 px-9 font-heading text-xl text-primary shadow-[0_0_0_4px_color-mix(in_oklch,var(--primary),transparent_88%)] hover:bg-primary/25 hover:text-primary"
                     />
                   </li>
                 </ul>
 
-                <p className="font-mono text-[11px] tracking-[0.18em] text-muted-foreground uppercase">
-                  Every seat has a color · always room for one more
+                <p className="text-sm text-muted-foreground" aria-live="polite">
+                  {playError
+                    ? "We couldn't open a table just now. Give it a minute and try again."
+                    : "Free, and no account needed."}
                 </p>
+                <div className="w-full max-w-64">
+                  <p className="mb-2 text-sm text-foreground">Got a code from a friend?</p>
+                  <JoinByCode />
+                </div>
               </div>
 
               {/* Live numbers only while they say something worth hearing.
@@ -193,7 +201,7 @@ export default async function LandingPage() {
                     {playerCount === 1 ? "player seated" : "players seated"}
                     <span className="opacity-40">·</span>
                     <span className="text-primary">{openTables}</span>
-                    {openTables === 1 ? "open lobby" : "open lobbies"}
+                    {openTables === 1 ? "open table" : "open tables"}
                   </>
                 ) : (
                   <>Nobody around? CPUs fill every empty seat.</>
@@ -238,13 +246,9 @@ export default async function LandingPage() {
                   <p className="font-mono text-xs text-muted-foreground">
                     {game.minPlayers}–{game.maxPlayers} seats · free to play
                   </p>
-                  <Button
-                    variant="game"
-                    size="lg"
-                    nativeButton={false}
-                    className="mt-3"
-                    render={<RegisterLink>Deal me in</RegisterLink>}
-                  />
+                  <PlayButton gameId={game.id} variant="game" size="lg" className="mt-3">
+                    Deal me in
+                  </PlayButton>
                 </div>
               </div>
             </section>
@@ -270,7 +274,7 @@ export default async function LandingPage() {
           <footer className="flex flex-col items-center gap-3 border-t border-border px-6 py-10 text-center">
             <ChipaeLogo size={96} className="w-14 opacity-70" />
             <p className="text-xs text-muted-foreground">
-              Lobbies, crews and chat are live. Nuno is dealt.
+              Nuno, Empire Wars and Boom Heist are on the table.
             </p>
           </footer>
         </main>

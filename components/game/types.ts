@@ -13,6 +13,11 @@ export type BoardMember = {
   displayName: string | null;
   avatarId: string | null;
   /**
+   * A person who isn't here right now (ADR-0007). Their turns are played for
+   * them straight away, so a board drives this seat as it would a CPU's.
+   */
+  away: boolean;
+  /**
    * 1-based lobby seat. Drives the player's colour at the table — colours run
    * in seat order (design/art-direction.md), never from the chosen avatar.
    */

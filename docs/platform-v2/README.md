@@ -1,6 +1,6 @@
 # Chipae everywhere: the platform plan
 
-**Status:** Proposed, 1 January 2027. Nothing here is built yet.
+**Status:** Approved to start, 1 January 2027. Phase 0 is built on today's site (ADR-0007); real groups and the device tests come next. Nothing after Phase 0 is built yet.
 **PDF:** [chipae-platform-plan.pdf](chipae-platform-plan.pdf) holds all of these documents in one file.
 
 ## The plan in one page

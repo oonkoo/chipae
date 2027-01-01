@@ -340,6 +340,9 @@
   /* Cover-art legibility scrim */
   --cover-scrim: #0a0814;
 
+  /* A QR code only scans as dark on light, whatever the theme. */
+  --qr-paper: #ffffff;
+
   /* Boom Heist's toy diorama (design/gdd/boom-heist-core.md > Visual). Most of
      these are read by the 3D scene, not by CSS; thieves wear --chart-N. */
   --bh-ground: #0b6f69;
