@@ -12,6 +12,7 @@ import {
   applyMove,
   applyQuit,
   empireMoveSchema,
+  restartClock,
   turnHasExpired,
   type EmpireMove,
 } from "@/lib/game/empire-wars/turn";
@@ -78,9 +79,19 @@ export const empireWarsModule: GameModule<EmpireState, EmpireView, EmpireMove> =
     return currentPlayer(state)?.id ?? null;
   },
 
+  // Nobody *owes* an auction a bid: its countdown running out is how it ends.
+  // The same goes for the vote on settings, which has sensible defaults.
+  waitingOn: (state) => {
+    if (state.winnerId || state.phase === "auction" || state.phase === "setup") return [];
+    if (state.phase === "trade" && state.trade) return [state.trade.toId];
+    const seat = currentPlayer(state);
+    return seat ? [seat.id] : [];
+  },
+
   winnerId: (state) => state.winnerId,
 
   standings,
 
   turnExpired: (state, now) => turnHasExpired(state, now),
+  restartClock,
 };

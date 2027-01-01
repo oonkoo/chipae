@@ -18,9 +18,12 @@ export type ChatMessage = {
 export function LobbyChat({
   lobbyId,
   messages,
+  mayChat,
 }: {
   lobbyId: string;
   messages: ChatMessage[];
+  /** False for a guest at a public table (lib/chat-rules.ts). */
+  mayChat: boolean;
 }) {
   const [draft, setDraft] = useState("");
   const [pending, startTransition] = useTransition();
@@ -47,7 +50,7 @@ export function LobbyChat({
       <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto p-4">
         {messages.length === 0 ? (
           <p className="pt-8 text-center text-xs text-muted-foreground">
-            Quiet table. Say hi — messages vanish when the lobby closes.
+            Quiet table. Say hi — messages vanish when everyone leaves.
           </p>
         ) : (
           messages.map((message) => (
@@ -74,7 +77,8 @@ export function LobbyChat({
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           maxLength={300}
-          placeholder="Say something…"
+          disabled={!mayChat}
+          placeholder={mayChat ? "Say something…" : "Save your progress to chat here"}
           aria-label="Chat message"
           onKeyDown={(e) => {
             if (e.key === "Enter") send();

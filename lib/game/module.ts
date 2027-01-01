@@ -98,6 +98,14 @@ export type GameModule<TState, TView, TMove> = {
   /** Whose turn it is; null when the game is over. */
   currentMemberId(state: TState): string | null;
 
+  /**
+   * Everyone the table is waiting on, for games where that isn't one seat: all
+   * who still owe a secret plan, or nobody at all while an auction counts
+   * down. When a clock runs out, these are the people who missed their turn
+   * (ADR-0007). Omit it and it's `currentMemberId`.
+   */
+  waitingOn?(state: TState): string[];
+
   /** Set once someone has won; null while the game runs. */
   winnerId(state: TState): string | null;
 
@@ -115,6 +123,15 @@ export type GameModule<TState, TView, TMove> = {
    * Judged against the **server's** `now`, never a client's.
    */
   turnExpired?(state: TState, now: number): boolean;
+
+  /**
+   * Give whoever is on the clock a fresh turn. Optional, like the clock.
+   *
+   * A table pauses when everyone at it is away (ADR-0007), and deadlines keep
+   * passing while it does. Without this, the first person back would find
+   * their turn already over.
+   */
+  restartClock?(state: TState, now: number): TState;
 };
 
 /**
@@ -136,9 +153,11 @@ export type ErasedGameModule = {
   quit(state: unknown, memberId: string, ctx: MoveContext): Transition<unknown>;
   botMove(state: unknown, memberId: string, ctx: MoveContext): unknown | null;
   currentMemberId(state: unknown): string | null;
+  waitingOn(state: unknown): string[];
   winnerId(state: unknown): string | null;
   standings(state: unknown): Standing[];
   turnExpired(state: unknown, now: number): boolean;
+  restartClock(state: unknown, now: number): unknown;
 };
 
 /**
@@ -173,9 +192,16 @@ export function eraseModule<TState, TView, TMove>(
     botMove: (state, memberId, ctx) =>
       gameModule.botMove(asState(state), memberId, ctx),
     currentMemberId: (state) => gameModule.currentMemberId(asState(state)),
+    waitingOn: (state) => {
+      if (gameModule.waitingOn) return gameModule.waitingOn(asState(state));
+      const current = gameModule.currentMemberId(asState(state));
+      return current === null ? [] : [current];
+    },
     winnerId: (state) => gameModule.winnerId(asState(state)),
     standings: (state) => gameModule.standings(asState(state)),
     turnExpired: (state, now) =>
       gameModule.turnExpired?.(asState(state), now) ?? false,
+    restartClock: (state, now) =>
+      gameModule.restartClock?.(asState(state), now) ?? state,
   };
 }

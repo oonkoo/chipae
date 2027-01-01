@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { NUNO_CONFIG } from "@/lib/game/data/nuno";
+import { nunoModule } from "@/lib/game/nuno/module";
 import {
   applyDraw,
   applyPass,
@@ -7,13 +8,16 @@ import {
   applyQuit,
   applyUnoCall,
   buildDeck,
+  chooseAwayMove,
   chooseBotMove,
   currentPlayer,
   dealGame,
   isPlayable,
   parseState,
   playableCardIds,
+  stampClock,
   topCard,
+  turnHasExpired,
   viewFor,
   type NunoCard,
   type NunoState,
@@ -48,6 +52,7 @@ function makeState(overrides: Partial<NunoState> = {}): NunoState {
     drawnCardId: null,
     pendingUnoMemberId: null,
     winnerId: null,
+    turnExpiresAt: null,
     placements: null,
     turnCount: 0,
     ...overrides,
@@ -505,6 +510,67 @@ describe("viewFor", () => {
     ]);
     expect(view.deckCount).toBe(6);
     expect(JSON.stringify(view)).not.toContain('"b1"');
+  });
+});
+
+describe("the turn clock", () => {
+  const NOW = 1_000_000;
+  const TURN = NUNO_CONFIG.turnMs;
+
+  it("gives a new turn, and a drawn playable card, a full clock", () => {
+    const before = stampClock(null, makeState(), NOW);
+    expect(before.turnExpiresAt).toBe(NOW + TURN);
+    const nextTurn = { ...before, turnCount: before.turnCount + 1 };
+    expect(stampClock(before, nextTurn, NOW + 5).turnExpiresAt).toBe(NOW + 5 + TURN);
+    const drew = { ...before, drawnCardId: "d6" };
+    expect(stampClock(before, drew, NOW + 5).turnExpiresAt).toBe(NOW + 5 + TURN);
+  });
+
+  it("keeps running when somebody else does something", () => {
+    const before = stampClock(null, makeState(), NOW);
+    expect(stampClock(before, { ...before }, NOW + 5).turnExpiresAt).toBe(NOW + TURN);
+  });
+
+  it("runs out on time, and never once the hand is won", () => {
+    const state = stampClock(null, makeState(), NOW);
+    expect(turnHasExpired(state, NOW + TURN - 1)).toBe(false);
+    expect(turnHasExpired(state, NOW + TURN)).toBe(true);
+    const won = stampClock(state, { ...state, winnerId: "a" }, NOW);
+    expect(turnHasExpired(won, NOW + TURN * 9)).toBe(false);
+  });
+
+  it("never times out a hand dealt before the clock existed", () => {
+    const old = JSON.parse(JSON.stringify(makeState()));
+    delete old.turnExpiresAt;
+    const state = parseState(old)!;
+    expect(turnHasExpired(state, Number.MAX_SAFE_INTEGER)).toBe(false);
+  });
+});
+
+describe("the move made for someone who's away", () => {
+  const withHand = (hand: NunoCard[], over: Partial<NunoState> = {}) => {
+    const state = makeState(over);
+    state.players[0].hand = hand;
+    return state;
+  };
+  const wild = card({ id: "w", color: "wild", type: "wild4", value: undefined });
+
+  it("plays a matching card, never a wild", () => {
+    const state = withHand([wild, card({ id: "r", color: "red", value: 9 })]);
+    expect(chooseAwayMove(state, rng)).toEqual({ kind: "play", cardId: "r" });
+  });
+
+  it("draws rather than spend a wild, and keeps what it drew", () => {
+    const state = withHand([wild, card({ id: "g", color: "green", value: 9 })]);
+    expect(chooseAwayMove(state, rng)).toEqual({ kind: "draw" });
+    expect(chooseAwayMove({ ...state, drawnCardId: "w" }, rng)).toEqual({ kind: "pass" });
+  });
+
+  it("is what the module plays for a person, but not for a CPU", () => {
+    const state = withHand([wild]);
+    const ctx = { random: rng, now: 0 };
+    expect(nunoModule.botMove(state, "a", { ...ctx, humans: ["a"] })?.kind).toBe("draw");
+    expect(nunoModule.botMove(state, "a", ctx)?.kind).toBe("play");
   });
 });
 

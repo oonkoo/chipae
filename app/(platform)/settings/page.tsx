@@ -18,6 +18,7 @@ export default async function SettingsPage() {
       <SettingsForm
         username={user.username!}
         email={user.email}
+        isGuest={user.isGuest}
         displayName={user.displayName ?? ""}
         avatarId={user.avatarId}
       />

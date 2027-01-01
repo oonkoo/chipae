@@ -1,11 +1,13 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { joinLobbyByCode, joinPublicLobby } from "@/lib/actions/lobbies";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 export function JoinByCode() {
+  const router = useRouter();
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
@@ -13,8 +15,12 @@ export function JoinByCode() {
   function join() {
     setError(null);
     startTransition(async () => {
+      // Success redirects to the table, so only a problem comes back.
       const result = await joinLobbyByCode(code);
-      if (result && !result.ok) setError(result.error);
+      if (!result || result.ok) return;
+      // The join page knows how to ask about leaving another table.
+      if (result.seatedElsewhere) router.push(`/join/${code}`);
+      else setError(result.error);
     });
   }
 
@@ -27,7 +33,7 @@ export function JoinByCode() {
           maxLength={6}
           placeholder="K4Q7NX"
           className="font-mono tracking-[0.3em] uppercase"
-          aria-label="Lobby code"
+          aria-label="Table code"
           onKeyDown={(e) => {
             if (e.key === "Enter" && code.length === 6) join();
           }}

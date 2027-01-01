@@ -1002,6 +1002,33 @@ export function applyQuit(
   return finish(d);
 }
 
+/** A full window from now for whatever the table is waiting on. */
+export function restartClock(state: EmpireState, now: number): EmpireState {
+  const windowMs =
+    state.phase === "setup"
+      ? SETUP.windowMs
+      : state.phase === "auction"
+        ? AUCTION.openMs
+        : state.phase === "trade"
+          ? EMPIRE_WARS_CONFIG.tradeWindowMs
+          : state.phase === "manage"
+            ? EMPIRE_WARS_CONFIG.manageWindowMs
+            : EMPIRE_WARS_CONFIG.turnWindowMs;
+  const at = now + windowMs;
+  return {
+    ...state,
+    version: state.version + 1,
+    turnExpiresAt: at,
+    setup: state.setup && { ...state.setup, expiresAt: at },
+    auction: state.auction && {
+      ...state.auction,
+      endsAt: at,
+      hardEndAt: now + AUCTION.maxMs,
+    },
+    trade: state.trade && { ...state.trade, expiresAt: at },
+  };
+}
+
 /** Has whoever is on the clock run out of time? Judged on the server's clock. */
 export function turnHasExpired(state: EmpireState, now: number): boolean {
   if (state.winnerId) return false;

@@ -41,7 +41,7 @@ To add UI components, use the shadcn CLI: `npx shadcn add <component>`.
 
 ## What this is
 
-**Chipae** — a social game platform ("game night, anywhere"): sign in, add friends, open a **lobby** (persistent group with a join code), and start a **game** from a catalog. Three games ship: **Nuno**, an UNO-clone (`design/gdd/nuno-core.md`), **Empire Wars**, a Monopoly-style empire game with dice, auctions, trades and bankruptcy (`design/gdd/empire-wars-core.md`; asset list in `design/empire-wars-art-manifest.md`), and **Boom Heist**, a 3D heist where everyone plans in secret and moves at once (`design/gdd/boom-heist-core.md`). See `design/art-direction.md` for the product's voice and visual identity.
+**Chipae** — a social game platform ("game night, anywhere"): tap **Play** and you're in a game, account or not; send the link and friends take a CPU's seat. The **lobby** (players see "table") is the persistent group with a join code, and **games** from a catalog run inside it, one after another. Three games ship: **Nuno**, an UNO-clone (`design/gdd/nuno-core.md`), **Empire Wars**, a Monopoly-style empire game with dice, auctions, trades and bankruptcy (`design/gdd/empire-wars-core.md`; asset list in `design/empire-wars-art-manifest.md`), and **Boom Heist**, a 3D heist where everyone plans in secret and moves at once (`design/gdd/boom-heist-core.md`). See `design/art-direction.md` for the product's voice and visual identity.
 
 ## Architecture
 
@@ -49,12 +49,15 @@ Path alias `@/*` → repo root. React 19, TypeScript strict.
 
 ### Request path and auth
 
-Kinde handles identity (`app/api/auth/[kindeAuth]/route.ts`). `proxy.ts` is an **optimistic gate only** — real enforcement is `lib/auth.ts` → `lib/user.ts`:
+Two kinds of player share one `User` table (ADR-0007): **accounts** (Kinde, `app/api/auth/[kindeAuth]/route.ts`) and **guests** (`isGuest`, a hashed secret in an HttpOnly cookie, `lib/guest.ts`). `proxy.ts` is an **optimistic gate only** — real enforcement is `lib/user.ts`:
 
-- `getCurrentUser()` — requires a Kinde session, upserts the local `User` mirror (keyed by `kindeId`).
-- `getOnboardedUser()` — the above **plus** a completed profile (username set); redirects to `/onboarding`. Every protected page and server action calls this, never `proxy.ts`'s guarantee.
+- `getOptionalUser()` — account, guest or null. Signing up turns a guest's own row into the account; signing in to an existing one folds the guest into it.
+- `getOnboardedUser()` — the above, or off to `/` (a visitor) or `/onboarding` (an account with no username). Every protected page and server action calls this, never `proxy.ts`'s guarantee.
+- `ensurePlayer()` — the above, **making a guest** if there's nobody. Server actions only: renders can't set cookies, so crawlers can't create guests. Keep it to actions a person deliberately taps.
 
-Routes: `app/(platform)/*` sits under the app shell layout (left nav + top bar + right crew rail) and gates on `getOnboardedUser()`. `app/page.tsx` is the public landing page, `app/onboarding/` is outside the shell.
+`email`, `kindeId` and a typed name can all be missing: check `isGuest` before relying on them.
+
+Routes: `app/(platform)/*` sits under the app shell layout (left nav + top bar + right crew rail) and gates on `getOnboardedUser()`. Public, outside the shell: `app/page.tsx` (landing), `app/join/[code]` (where invite links land), `app/tv/` (the table on a shared screen). `app/onboarding/` is outside the shell too.
 
 ### Data layer — Prisma 7
 
@@ -74,12 +77,13 @@ Pusher Channels behind `lib/realtime/`. Non-negotiable rules:
 - **Only** `lib/realtime/server.ts` may import `pusher`; **only** `lib/realtime/client.ts` may import `pusher-js`. Feature code imports the abstraction.
 - **Postgres is the sole authority.** Events are *hints* — receivers revalidate from the server rather than trusting payloads.
 - Events are published **server-side only, after the DB write commits**. A failed publish never fails the mutation. Missing Pusher env vars degrade to plain refresh, not a crash.
+- Without Pusher configured, `useLobbyChannel` polls instead, so the whole lobby flow works locally.
 - All payloads are zod-validated on both ends (`lib/realtime/events.ts`); one Pusher event name, discriminated by `type`.
 - Channels (`lib/realtime/channels.ts`): `presence-online`, `private-user-<id>`, `presence-lobby-<id>`; authorized in `app/api/pusher/auth/route.ts`.
 
 ### Server actions
 
-`lib/actions/*.ts` (`"use server"`) are the only write path. The established pattern, follow it:
+`lib/actions/*.ts` (`"use server"`) are the only write path, with one exception: the presence heartbeat (`app/api/lobby/[id]/here`), because actions queue one at a time and a heartbeat must not hold up a move. **Everything exported from a `"use server"` file can be called from a browser**, so a helper that trusts a user id it's given belongs in `lib/` (`lib/open-table.ts`, `lib/tables.ts`). The established pattern, follow it:
 
 1. `getOnboardedUser()` for identity, then `rateLimit()` from `lib/rate-limit.ts` (in-memory, per warm instance — swap for Redis before multi-instance scale).
 2. zod-parse every input.
@@ -97,7 +101,7 @@ Adding a game is five files, none of them platform code:
 2. `lib/game/<id>/module.ts` — the `GameModule` adapter over those rules.
 3. `components/game/<id>/board.tsx` — the surface.
 4. Register in **both** `lib/game/registry.ts` (server) and `components/game/boards.tsx` (client) — keyed alike.
-5. A `lib/game/catalog.ts` entry (the player-facing shelf; it may list a game before its module ships — `startGame` fails closed).
+5. A `lib/game/catalog.ts` entry (the player-facing shelf; it may list a game before its module ships — `dealTable` fails closed). Set `cpuFill` and `length`: short games repeat by themselves, a long one is followed by a short one.
 
 `tests/game-module.test.ts` runs the contract over every registered module automatically — Json round-trip, view-is-smaller-than-state (no hidden-info leak), bots never propose rejected moves, bots can finish a game.
 
@@ -110,16 +114,19 @@ Adding a game is five files, none of them platform code:
 - **Hidden information**: full state (hands, deck order) lives only in `GameSession.state` (Json, zod-validated on read). Pages send clients `viewFor(state, viewerMemberId)` — own hand, opponents' *counts*, top card, public counters. A client never receives another hand or the deck.
 - **Server authority**: every move is a server action in `lib/actions/games.ts` running one rules transition inside the lobby lock (`runTransition`). Clients ask; the server validates turn, ownership, playability.
 - **Bots without a server clock** (serverless — nothing ticks): a client observing a CPU turn schedules `advanceBot` after 1–3 s; the lock plus a whose-turn check make duplicate calls no-ops. A seat whose human left is played as a bot so the table can't stall. A game with a turn clock implements the optional `turnExpired(state, now)` — judged against the **server's** `now` — so the platform can also play on for a human who timed out; the deadline travels in the view and the client derives the countdown from it.
-- **End-of-game contract is centralized** in `lib/game/session.ts` `persistGameState()` — finish/abandon detection, game-chat wipe, lobby reopen, ready reset, and the `GameWin` row all happen there. Every mutation path (moves, quits, lobby leaves) goes through it.
+- **Being here is being ready** (ADR-0007). `planRoster` (`lib/roster-rules.ts`) decides who's dealt in from heartbeats; `lib/tables.ts` owns every change to who sits where. A seat is its `LobbyMember.id`, so a CPU and a person swap by updating the row, mid-game included. Someone **away** stays in `ctx.humans` on purpose: that keeps a game's careful autopilot on their seat instead of a CPU that spends their money. When everyone's away the table pauses.
+- **Every game needs a turn clock** (`turnExpired` + `restartClock`): without one, a closed tab stops the table for good. Implement `waitingOn` if more than one seat can owe a move, or none.
+- **Boards get spectators**: `view` for `null` is what `/tv/[code]` shows. Guard every "is it me?" comparison — `null === null` is true.
+- **End-of-game contract is centralized** in `lib/game/session.ts` `persistGameState()` — finish/abandon detection, game-chat wipe, lobby reopen, queueing the next game, and the `GameWin` row all happen there. Every mutation path (moves, quits, lobby leaves) goes through it.
 - Assets per game: `public/games/<id>/` — square `logo` 512×512 PNG transparent, wide `cover` 1280×800 (16:10). A missing cover degrades to a plain card color.
 
 ### `lib/` layering
 
 | Kind | Files | Rule |
 |---|---|---|
-| Pure logic | `*-rules.ts`, `lib/game/<id>/**`, `lib/game/data/`, `lib/game/module.ts`, `lib/validation.ts`, `lib/notification-text.ts` | No DB, no `server-only` — this is what `tests/` covers |
+| Pure logic | `*-rules.ts`, `lib/guest-names.ts`, `lib/game/<id>/**`, `lib/game/data/`, `lib/game/module.ts`, `lib/validation.ts`, `lib/notification-text.ts` | No DB, no `server-only` — this is what `tests/` covers |
 | Client-safe shared | `lib/avatars.ts`, `lib/bots.ts`, `lib/game/catalog.ts`, `lib/utils.ts` | Imported directly by client components — **never** add `server-only` to these |
-| Server data access | `lib/lobbies.ts`, `lib/friends.ts`, `lib/notifications.ts`, `lib/locks.ts`, `lib/game/session.ts`, `lib/realtime/server.ts` | Start with `import "server-only"` |
+| Server data access | `lib/lobbies.ts`, `lib/friends.ts`, `lib/notifications.ts`, `lib/locks.ts`, `lib/game/session.ts`, `lib/tables.ts`, `lib/open-table.ts`, `lib/guest.ts`, `lib/presence.ts`, `lib/realtime/server.ts` | Start with `import "server-only"` |
 | Mutations | `lib/actions/*.ts` | `"use server"`, pattern above |
 
 Tests (`tests/*.test.ts`, vitest) only exercise the pure layer — they must stay DB-free.
@@ -159,7 +166,7 @@ designers — keep the two in agreement.
 
 **Components — shadcn on Base UI, not Radix.** `components.json` uses the `base-maia` style: primitives come from `@base-ui/react` (see `components/ui/button.tsx`, `dialog.tsx`), and globals import `shadcn/tailwind.css`. Icons are Remix Icon (`@remixicon/react`), not lucide. New components follow: `cva` variants + `cn()` from `lib/utils.ts` + `data-slot` attributes. Files are kebab-case, exporting PascalCase components.
 
-Layout: `components/shell/` is the app chrome (sidebar, right rail, lobby quick panel), `components/game/` is game-surface UI (cards, flight animation, game-over modal — kept game-agnostic where possible), `components/ui/` is the primitive layer.
+Layout: `components/shell/` is the app chrome (sidebar, right rail, lobby quick panel), `components/table/` is what every table screen shares (Play, invite, presence, the countdown), `components/game/` is game-surface UI (cards, flight animation, game-over modal — kept game-agnostic where possible), `components/ui/` is the primitive layer.
 
 ## Design system sync — `.design-sync/` → `ds-bundle/`
 
@@ -204,7 +211,7 @@ These cost real debugging time and are not discoverable from the code alone:
 
 ## Where decisions live
 
-- `docs/architecture/adr-000X-*.md` — binding technical decisions (0001 realtime, 0002 superseded, 0003 Nuno, 0004 platform shape, 0005 game-module interface + Amendments 1–2, 0006 3D boards with Three.js). Every new system gets an ADR.
+- `docs/architecture/adr-000X-*.md` — binding technical decisions (0001 realtime, 0002 superseded, 0003 Nuno, 0004 platform shape, 0005 game-module interface + Amendments 1–2, 0006 3D boards with Three.js, 0007 guests, presence and the room loop). Every new system gets an ADR.
 - `design/gdd/` — game design docs (8 required sections, see `design/CLAUDE.md`); `design/art-direction.md` — palette, motif, typography, voice.
 - `production/session-state/active.md` — running session handoff: what was just built, what's verified live, what isn't. **Read it first after a compaction, crash, or `/clear`.**
 

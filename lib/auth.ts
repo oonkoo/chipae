@@ -1,37 +1,28 @@
+import "server-only";
+import { cookies } from "next/headers";
 import { getKindeServerSession } from "@kinde-oss/kinde-auth-nextjs/server";
-import { redirect } from "next/navigation";
+import { hasKindeCookie } from "@/lib/kinde-cookies";
 
 /**
- * Authoritative session check for server components and server actions.
- * The proxy gate is optimistic only — every protected read/write calls this.
+ * The Kinde account behind this request, or null — for a guest, a visitor, or
+ * when the check itself fails. It can fail outright (JWKS fetch trouble), and
+ * somebody arriving at the front door should then be treated as signed out
+ * rather than served a 500.
+ *
+ * The proxy gate is optimistic only — every protected read and write goes
+ * through lib/user.ts, which calls this.
  */
-export async function requireKindeUser() {
-  const { getUser, isAuthenticated } = getKindeServerSession();
-  const authed = await isAuthenticated();
-  if (!authed) {
-    redirect("/api/auth/login");
-  }
-  const user = await getUser();
-  if (!user?.id) {
-    redirect("/api/auth/login");
-  }
-  return user;
-}
-
-/**
- * "User or null" — used on public pages, so it must never throw. The Kinde
- * session check can fail outright (no session, JWKS fetch trouble) and a
- * signed-out visitor hitting the front door should just be treated as
- * signed out rather than served a 500.
- */
-export async function getOptionalKindeUser() {
+export async function getKindeUser() {
+  const names = (await cookies()).getAll().map((c) => c.name);
+  // Guests never touch Kinde at all: no network, nothing to go wrong.
+  if (!hasKindeCookie(names)) return null;
   try {
     const { getUser, isAuthenticated } = getKindeServerSession();
-    const authed = await isAuthenticated();
-    if (!authed) return null;
-    return (await getUser()) ?? null;
+    if (!(await isAuthenticated())) return null;
+    const user = await getUser();
+    return user?.id ? user : null;
   } catch (error) {
-    console.error("Optional Kinde session check failed:", error);
+    console.error("Kinde session check failed:", error);
     return null;
   }
 }

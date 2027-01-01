@@ -86,14 +86,26 @@ export function useUserChannel(
   }, [userId]);
 }
 
-/** Subscribe to a lobby's event channel (requires membership, see auth route). */
+/** Without Pusher there's nothing to push, so a table asks instead. */
+const POLL_MS = 3_000;
+
+/**
+ * Subscribe to a lobby's event channel (requires membership, see auth route).
+ * Unconfigured, it polls: every event is only ever a hint to look again
+ * (ADR-0001), so a steady "look again" is a slower version of the same thing.
+ */
 export function useLobbyChannel(
   lobbyId: string,
   onEvent: (event: LobbyEvent) => void
 ) {
   useEffect(() => {
     const pusher = getClient();
-    if (!pusher) return;
+    if (!pusher) {
+      const timer = setInterval(() => {
+        if (document.visibilityState === "visible") onEvent({ type: "settings-changed" });
+      }, POLL_MS);
+      return () => clearInterval(timer);
+    }
 
     const channel = pusher.subscribe(CHANNELS.lobby(lobbyId));
     const handler = (raw: unknown) => {

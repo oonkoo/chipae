@@ -1,5 +1,10 @@
 import { z } from "zod";
-import type { GameModule, Standing } from "@/lib/game/module";
+import type {
+  GameModule,
+  MoveContext,
+  Standing,
+  Transition,
+} from "@/lib/game/module";
 import { NUNO_CONFIG } from "@/lib/game/data/nuno";
 import {
   NUNO_COLORS,
@@ -8,10 +13,14 @@ import {
   applyPlay,
   applyQuit,
   applyUnoCall,
+  chooseAwayMove,
   chooseBotMove,
   currentPlayer,
   dealGame,
   parseState,
+  restartClock,
+  stampClock,
+  turnHasExpired,
   viewFor,
   type NunoState,
   type NunoView,
@@ -65,39 +74,67 @@ function standings(state: NunoState): Standing[] {
   });
 }
 
+function applyMove(
+  state: NunoState,
+  memberId: string,
+  move: NunoMove,
+  ctx: MoveContext
+): Transition<NunoState> {
+  switch (move.kind) {
+    case "play":
+      return applyPlay(
+        state,
+        memberId,
+        move.cardId,
+        { chosenColor: move.chosenColor, declareUno: move.declareUno === true },
+        // ctx.random is not optional in any of these: a penalty or a +4 can
+        // empty the deck, which reshuffles the discard pile mid-move, and
+        // that shuffle must come from the injected RNG or seeded replays
+        // diverge (ADR-0005 Amendment 1).
+        ctx.random
+      );
+    case "draw":
+      return applyDraw(state, memberId, ctx.random);
+    case "pass":
+      return applyPass(state, memberId);
+    case "callUno":
+      return applyUnoCall(state, memberId);
+  }
+}
+
+/** The rules know nothing of time; the clock is stamped on here. */
+function clocked(
+  before: NunoState,
+  result: Transition<NunoState>,
+  now: number
+): Transition<NunoState> {
+  return result.ok
+    ? { ok: true, state: stampClock(before, result.state, now) }
+    : result;
+}
+
 export const nunoModule: GameModule<NunoState, NunoView, NunoMove> = {
   id: NUNO_CONFIG.gameType,
   moveSchema: nunoMoveSchema,
   parseState,
-  deal: (memberIds, ctx) => dealGame(memberIds, ctx.random),
+  deal: (memberIds, ctx) =>
+    stampClock(null, dealGame(memberIds, ctx.random), ctx.now),
   viewFor,
 
-  apply(state, memberId, move, ctx) {
-    switch (move.kind) {
-      case "play":
-        return applyPlay(state, memberId, move.cardId, {
-          chosenColor: move.chosenColor,
-          declareUno: move.declareUno === true,
-        });
-      case "draw":
-        // ctx.random is not optional here: an empty deck reshuffles the
-        // discard pile mid-draw, and that shuffle must come from the
-        // injected RNG or seeded replays diverge (ADR-0005 Amendment 1).
-        return applyDraw(state, memberId, ctx.random);
-      case "pass":
-        return applyPass(state, memberId);
-      case "callUno":
-        return applyUnoCall(state, memberId);
-    }
-  },
+  apply: (state, memberId, move, ctx) =>
+    clocked(state, applyMove(state, memberId, move, ctx), ctx.now),
 
-  quit: (state, memberId) => applyQuit(state, memberId),
+  quit: (state, memberId, ctx) =>
+    clocked(state, applyQuit(state, memberId), ctx.now),
 
   botMove(state, memberId, ctx) {
     if (state.winnerId) return null;
     if (currentPlayer(state).id !== memberId) return null;
-    const move = chooseBotMove(state, ctx.random);
-    // Bots never forget to call it.
+    // A person who isn't there gets the careful version, not the CPU.
+    const move = ctx.humans?.includes(memberId)
+      ? chooseAwayMove(state, ctx.random)
+      : chooseBotMove(state, ctx.random);
+    // Neither forgets to call it.
     return move.kind === "play" ? { ...move, declareUno: true } : move;
   },
 
@@ -107,4 +144,7 @@ export const nunoModule: GameModule<NunoState, NunoView, NunoMove> = {
   winnerId: (state) => state.winnerId,
 
   standings,
+
+  turnExpired: turnHasExpired,
+  restartClock,
 };

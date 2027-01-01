@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { RiFireFill, RiQuestionLine, RiTimeLine } from "@remixicon/react";
+import { RiFireFill, RiQuestionLine } from "@remixicon/react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -20,6 +20,7 @@ import {
   type BoomView,
   type Plan,
 } from "@/lib/game/boom-heist/rules";
+import { TurnClock } from "@/components/game/turn-clock";
 import type { BoardMember } from "@/components/game/types";
 import type { BoomScene, Mark } from "./scene";
 import { cn } from "@/lib/utils";
@@ -39,29 +40,6 @@ const HOW_TO_PLAY = [
   "Nobody sees your bomb coming, and you can't see theirs. A blast spills half your bag and costs you a turn. End on a richer thief's tile to pick their pocket.",
   "Loot only counts once you carry it back to your own corner. Whatever is still in a bag when the vault seals is lost.",
 ];
-
-/** Seconds left to plan. Counts from a deadline, so it can't drift. */
-function Countdown({ until }: { until: number }) {
-  const [now, setNow] = useState<number | null>(null);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 250);
-    return () => clearInterval(timer);
-  }, []);
-  if (now === null) return null;
-  const seconds = Math.max(0, Math.ceil((until - now) / 1000));
-  return (
-    <span
-      className={cn(
-        "flex items-center gap-1 font-mono text-sm tabular-nums",
-        seconds <= 10 && "text-(--bh-gold)"
-      )}
-    >
-      <RiTimeLine className="size-4" aria-hidden />
-      <span className="sr-only">Time left: </span>
-      {seconds}s
-    </span>
-  );
-}
 
 /** The one thing worth saying about the turn that just played. */
 function recap(view: BoomView, who: (id: string) => string): string | null {
@@ -114,7 +92,11 @@ export function BoomHeistTable({
     return member.isBot ? (member.botName ?? "CPU") : member.displayName || `@${member.username}`;
   };
   const who = (id: string) => (id === youId ? "You" : nameOf(id));
-  const isCpu = (id: string) => byId.get(id)?.isBot ?? true;
+  /** Nobody to wait for: a CPU, an empty seat, or someone who's away. */
+  const isAuto = (id: string) => {
+    const member = byId.get(id);
+    return !member || member.isBot || member.away;
+  };
 
   // ── The 3D board ──────────────────────────────────────────────────────────
   // Members keep their seats for a whole game, so the first list is enough.
@@ -153,19 +135,19 @@ export function BoomHeistTable({
   // when the last person locks in. Only a table with nobody left to wait for
   // needs a nudge — and that waits for the last turn to finish playing.
   const waiting = view.seats.filter((s) => !s.quit && !s.ready);
-  const onlyCpus = waiting.length > 0 && waiting.every((s) => isCpu(s.memberId));
+  const nobodyToWaitFor = waiting.length > 0 && waiting.every((s) => isAuto(s.memberId));
   const advanceRef = useRef(onAdvance);
   useEffect(() => {
     advanceRef.current = onAdvance;
   }, [onAdvance]);
 
   useEffect(() => {
-    if (view.winnerId || !onlyCpus || playing) return;
+    if (view.winnerId || !nobodyToWaitFor || playing) return;
     const delay =
       CONFIG.botDelayMsMin + Math.random() * (CONFIG.botDelayMsMax - CONFIG.botDelayMsMin);
     const timer = setTimeout(() => advanceRef.current(), delay);
     return () => clearTimeout(timer);
-  }, [view.version, view.winnerId, onlyCpus, playing]);
+  }, [view.version, view.winnerId, nobodyToWaitFor, playing]);
 
   // Serverless has no clock, so a deadline only passes because a client says
   // so. The server checks it against its own; jitter spreads the callers out.
@@ -277,7 +259,7 @@ export function BoomHeistTable({
     if (!me) return "You're watching this one.";
     if (me.stunned) return "You got blasted. You sit this turn out.";
     if (isSent) {
-      const people = waiting.filter((s) => !isCpu(s.memberId)).map((s) => nameOf(s.memberId));
+      const people = waiting.filter((s) => !isAuto(s.memberId)).map((s) => nameOf(s.memberId));
       return people.length > 0 ? `Locked in. Waiting for ${people.join(", ")}.` : "Locked in.";
     }
     if (danger.has(plan.path.at(-1) ?? me.cell)) return "Red tiles burn this turn. Don't end on one!";
@@ -298,7 +280,7 @@ export function BoomHeistTable({
           {shown.winnerId ? "Vault sealed" : turnsLeft === 1 ? "Last turn" : `Turn ${view.turn} of ${view.turns}`}
         </p>
         <div className="flex items-center gap-2">
-          {!view.winnerId && !playing && <Countdown until={view.turnExpiresAt} />}
+          {!view.winnerId && !playing && <TurnClock until={view.turnExpiresAt} urgentClassName="text-(--bh-gold)" />}
           <Button variant="ghost" size="icon" aria-label="How to play" onClick={() => setHelpOpen(true)}>
             <RiQuestionLine />
           </Button>

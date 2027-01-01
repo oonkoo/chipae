@@ -42,7 +42,7 @@ export default async function PlatformLayout({
   return (
     <div className="flex min-h-dvh flex-1">
       <PresenceBeacon />
-      <AppSidebar username={user.username} />
+      <AppSidebar username={user.username} isGuest={user.isGuest} />
 
       {/* Center column. In a game the top bar steps aside too — the game
           chat carries the bell instead. */}

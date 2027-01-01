@@ -23,7 +23,7 @@ describe("notificationText", () => {
       lobbyCode: "K4Q7NX",
     });
     expect(text).toContain("K4Q7NX");
-    expect(href).toBe("/lobby/join/K4Q7NX");
+    expect(href).toBe("/join/K4Q7NX");
   });
 
   it("survives malformed payloads without throwing", () => {

@@ -4,16 +4,24 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { getOnboardedUser } from "@/lib/user";
+import { ensurePlayer, getOnboardedUser } from "@/lib/user";
+import { GUEST_CHAT_ERROR, mayChat } from "@/lib/chat-rules";
 import { getRelationship } from "@/lib/friends";
-import { LOBBY_LIMITS, nextFreeSeat, randomLobbyCode } from "@/lib/lobbies";
+import { callerAddress } from "@/lib/guest";
+import { LOBBY_LIMITS } from "@/lib/lobby-rules";
+import { openTable, tableNameFor } from "@/lib/open-table";
 import { acquireTxLock, lockKeys } from "@/lib/locks";
-import { pickBotName } from "@/lib/bots";
-import { loadActiveSession, persistGameState } from "@/lib/game/session";
+import { isPerson } from "@/lib/presence-rules";
 import { publishToLobby, publishToUser } from "@/lib/realtime/server";
+import { findTable, leaveTable, takeSeat, vacateSeat, type LeaveOutcome } from "@/lib/tables";
 import { RATE, rateLimit } from "@/lib/rate-limit";
 
 export type LobbyActionResult = { ok: true } | { ok: false; error: string };
+
+/** Joining can also stop to ask whether to leave a table you're already at. */
+export type JoinResult =
+  | { ok: true }
+  | { ok: false; error: string; seatedElsewhere?: boolean };
 
 const idSchema = z.string().min(1).max(64);
 const codeSchema = z
@@ -21,7 +29,6 @@ const codeSchema = z
   .trim()
   .toUpperCase()
   .regex(/^[A-Z2-9]{6}$/, "Codes are 6 letters and numbers");
-const difficultySchema = z.enum(["EASY", "NORMAL", "HARD"]);
 
 const lobbySettingsSchema = z.object({
   name: z.string().trim().min(1).max(40),
@@ -31,6 +38,7 @@ const lobbySettingsSchema = z.object({
     .int()
     .min(LOBBY_LIMITS.minPlayers)
     .max(LOBBY_LIMITS.maxPlayers),
+  cpuFill: z.boolean(),
 });
 
 function refreshLobby(lobbyId: string) {
@@ -55,100 +63,68 @@ async function requireMembership(lobbyId: string, userId: string, opts?: { host?
 
 export async function createLobby(formData: FormData): Promise<void> {
   const user = await getOnboardedUser();
-  if (
-    !rateLimit(
-      `create-lobby:${user.id}`,
-      RATE.createLobby.limit,
-      RATE.createLobby.windowMs
-    )
-  ) {
+  if (!rateLimit(`create-lobby:${user.id}`, RATE.createLobby.limit, RATE.createLobby.windowMs)) {
     redirect("/lobbies?error=slow");
   }
-
-  const parsed = lobbySettingsSchema.safeParse({
-    name: formData.get("name") || `${user.username}'s lobby`,
-    visibility: formData.get("visibility") ?? "PRIVATE",
-    maxPlayers: formData.get("maxPlayers") ?? LOBBY_LIMITS.defaultPlayers,
-  });
+  const parsed = lobbySettingsSchema
+    .pick({ name: true, visibility: true })
+    .safeParse({
+      name: formData.get("name") || tableNameFor(user),
+      visibility: formData.get("visibility") ?? "PRIVATE",
+    });
   if (!parsed.success) {
     redirect("/lobbies?error=settings");
   }
-
-  // Seat lock makes "one active table per user" atomic — two parallel
-  // creates/joins would otherwise both pass the membership check.
-  // Retries cover lobby-code collisions (unique constraint is the backstop).
-  let lobbyId: string | null = null;
-  for (let attempt = 0; attempt < 3 && !lobbyId; attempt++) {
-    try {
-      lobbyId = await db.$transaction(async (tx) => {
-        await acquireTxLock(tx, lockKeys.seat(user.id));
-        const existing = await tx.lobbyMember.findFirst({
-          where: { userId: user.id, lobby: { status: { not: "CLOSED" } } },
-        });
-        if (existing) return existing.lobbyId;
-        const lobby = await tx.lobby.create({
-          data: {
-            code: randomLobbyCode(),
-            name: parsed.data.name,
-            hostId: user.id,
-            visibility: parsed.data.visibility,
-            maxPlayers: parsed.data.maxPlayers,
-            members: {
-              create: { userId: user.id, seat: 1, role: "HOST", ready: true },
-            },
-          },
-        });
-        return lobby.id;
-      });
-    } catch {
-      // code collision — regenerate and retry
-    }
-  }
-  if (!lobbyId) {
+  const table = await openTable(user, parsed.data);
+  if (!table) {
     redirect("/lobbies?error=busy");
   }
-
-  refreshLobby(lobbyId);
-  redirect(`/lobby/${lobbyId}`);
+  refreshLobby(table.id);
+  redirect(`/lobby/${table.id}`);
 }
 
-export async function joinLobbyByCode(rawCode: string): Promise<LobbyActionResult> {
-  const user = await getOnboardedUser();
+/**
+ * Sit down at a friend's table. Open to anyone with the link: a visitor is
+ * made a guest on the way in, and only once the code has turned out to be real
+ * (ADR-0007).
+ */
+export async function joinLobbyByCode(
+  rawCode: string,
+  opts: { leaveOther?: boolean } = {}
+): Promise<JoinResult> {
   // Codes gate private lobbies — throttle guessing.
-  if (
-    !rateLimit(`join-code:${user.id}`, RATE.joinCode.limit, RATE.joinCode.windowMs)
-  ) {
+  const address = await callerAddress();
+  if (!rateLimit(`join-code:${address}`, RATE.joinCode.limit, RATE.joinCode.windowMs)) {
     return { ok: false, error: "Too many tries — wait a moment" };
   }
   const parsed = codeSchema.safeParse(rawCode);
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0].message };
   }
-
   const lobby = await db.lobby.findUnique({
     where: { code: parsed.data },
-    include: { members: true },
+    select: { id: true, status: true },
   });
-  if (!lobby || lobby.status !== "OPEN") {
-    return { ok: false, error: "No open lobby with that code" };
+  if (!lobby || lobby.status === "CLOSED") {
+    return { ok: false, error: "No open table with that code" };
   }
-  return joinLobby(lobby.id, user.id);
+  return joinLobby(lobby.id, opts.leaveOther === true);
 }
 
-export async function joinPublicLobby(rawLobbyId: string): Promise<LobbyActionResult> {
-  const user = await getOnboardedUser();
+export async function joinPublicLobby(rawLobbyId: string): Promise<JoinResult> {
   const parsed = idSchema.safeParse(rawLobbyId);
   if (!parsed.success) return { ok: false, error: "Invalid lobby" };
 
   const lobby = await db.lobby.findUnique({ where: { id: parsed.data } });
-  if (!lobby || lobby.status !== "OPEN" || lobby.visibility !== "PUBLIC") {
+  if (!lobby || lobby.status === "CLOSED" || lobby.visibility !== "PUBLIC") {
     return { ok: false, error: "That lobby isn't open to walk-ins" };
   }
-  return joinLobby(lobby.id, user.id);
+  return joinLobby(lobby.id, false);
 }
 
-async function joinLobby(lobbyId: string, userId: string): Promise<LobbyActionResult> {
-  const user = await getOnboardedUser();
+async function joinLobby(lobbyId: string, leaveOther: boolean): Promise<JoinResult> {
+  const user = await ensurePlayer();
+  if (!user) return { ok: false, error: "Too many new players from here — try again soon" };
 
   // Block screening happens outside the transaction — it's read-only and
   // a racing block change is harmless.
@@ -157,184 +133,81 @@ async function joinLobby(lobbyId: string, userId: string): Promise<LobbyActionRe
     select: { hostId: true },
   });
   if (!preview) {
-    return { ok: false, error: "That lobby just closed" };
+    return { ok: false, error: "That table just closed" };
   }
-  const relation = await getRelationship(userId, preview.hostId);
+  const relation = await getRelationship(user.id, preview.hostId);
   if (relation.kind === "blocked-viewer" || relation.kind === "blocked-by-viewer") {
-    return { ok: false, error: "No open lobby with that code" };
+    return { ok: false, error: "No open table with that code" };
   }
 
-  type JoinOutcome =
-    | { kind: "error"; message: string }
-    | { kind: "joined"; announce: boolean };
+  // Already somewhere else? A table with only CPUs at it is no loss: leave it
+  // without asking. With people at it, check first.
+  const elsewhere = await db.lobbyMember.findFirst({
+    where: { userId: user.id, lobbyId: { not: lobbyId }, lobby: { status: { not: "CLOSED" } } },
+    select: { lobby: { select: { id: true, name: true, members: true } } },
+  });
+  if (elsewhere) {
+    const alone = elsewhere.lobby.members.filter(isPerson).length <= 1;
+    if (!alone && !leaveOther) {
+      return {
+        ok: false,
+        seatedElsewhere: true,
+        error: `You're at “${elsewhere.lobby.name}” with other people`,
+      };
+    }
+    await leaveAndAnnounce(elsewhere.lobby.id, user);
+  }
 
   // Lock order: seat before lobby (see lib/locks.ts). Makes single-table
   // membership and seat assignment atomic.
-  const outcome = await db.$transaction(async (tx): Promise<JoinOutcome> => {
-    await acquireTxLock(tx, lockKeys.seat(userId));
+  const error = await db.$transaction(async (tx) => {
+    await acquireTxLock(tx, lockKeys.seat(user.id));
     await acquireTxLock(tx, lockKeys.lobby(lobbyId));
-
     const active = await tx.lobbyMember.findFirst({
-      where: { userId, lobby: { status: { not: "CLOSED" } } },
+      where: { userId: user.id, lobbyId: { not: lobbyId }, lobby: { status: { not: "CLOSED" } } },
     });
-    if (active && active.lobbyId !== lobbyId) {
-      return { kind: "error", message: "You're already seated at another lobby" };
-    }
-    if (active) {
-      return { kind: "joined", announce: false };
-    }
-
-    const lobby = await tx.lobby.findUnique({
-      where: { id: lobbyId },
-      include: { members: { select: { seat: true } } },
-    });
-    if (!lobby || lobby.status !== "OPEN") {
-      return { kind: "error", message: "That lobby just closed" };
-    }
-
-    const seat = nextFreeSeat(
-      lobby.members.map((m) => m.seat),
-      lobby.maxPlayers
-    );
-    if (seat === null) {
-      return { kind: "error", message: "Lobby's full — try another" };
-    }
-
-    await tx.lobbyMember.create({ data: { lobbyId, userId, seat } });
-    return { kind: "joined", announce: true };
+    if (active) return "You're already at another table";
+    return takeSeat(tx, lobbyId, user.id);
   });
+  if (error) return { ok: false, error };
 
-  if (outcome.kind === "error") {
-    return { ok: false, error: outcome.message };
-  }
-  if (outcome.announce) {
-    await publishToLobby(lobbyId, {
-      type: "member-joined",
-      username: user.username!,
-    });
-    refreshLobby(lobbyId);
-  }
+  await publishToLobby(lobbyId, { type: "member-joined", username: user.username! });
+  refreshLobby(lobbyId);
   redirect(`/lobby/${lobbyId}`);
+}
+
+/** Leave one table, and tell whoever is still at it. */
+async function leaveAndAnnounce(
+  lobbyId: string,
+  user: { id: string; username: string | null }
+): Promise<void> {
+  // All membership decisions (who's left, who inherits the host chip) are
+  // made inside the lobby lock — concurrent leaves see consistent state.
+  const outcome: LeaveOutcome | null = await db.$transaction(async (tx) => {
+    await acquireTxLock(tx, lockKeys.lobby(lobbyId));
+    return leaveTable(tx, lobbyId, user.id);
+  });
+  if (!outcome) return;
+  if (outcome.closed) {
+    await publishToLobby(lobbyId, { type: "lobby-closed" });
+  } else {
+    await publishToLobby(lobbyId, { type: "member-left", username: user.username! });
+    if (outcome.newHostUsername) {
+      await publishToLobby(lobbyId, {
+        type: "host-changed",
+        newHostUsername: outcome.newHostUsername,
+      });
+    }
+    if (outcome.wasPlaying) await publishToLobby(lobbyId, { type: "game-changed" });
+  }
+  refreshLobby(lobbyId);
 }
 
 export async function leaveLobby(rawLobbyId: string): Promise<void> {
   const user = await getOnboardedUser();
   const parsed = idSchema.safeParse(rawLobbyId);
-  if (!parsed.success) redirect("/lobbies");
-  const targetLobbyId = parsed.data;
-
-  // All membership decisions (who's left, who inherits the host chip) are
-  // made inside the lobby lock — concurrent leaves see consistent state.
-  const outcome = await db.$transaction(async (tx) => {
-    await acquireTxLock(tx, lockKeys.lobby(targetLobbyId));
-
-    const lobby = await tx.lobby.findUnique({
-      where: { id: targetLobbyId },
-      include: {
-        members: {
-          include: {
-            user: {
-              select: {
-                username: true,
-                displayName: true,
-                avatarId: true,
-              },
-            },
-          },
-        },
-      },
-    });
-    if (!lobby || lobby.status === "CLOSED") return null;
-    const me = lobby.members.find((m) => m.userId === user.id);
-    if (!me) return null;
-
-    // Leaving mid-game quits the game first: eliminated from the hand,
-    // remaining humans play on (ADR-0004).
-    let gameQuit = false;
-    if (lobby.status === "IN_GAME") {
-      const loaded = await loadActiveSession(tx, lobby.id);
-      if (loaded) {
-        const quit = loaded.gameModule.quit(loaded.state, me.id, {
-          random: Math.random,
-          now: Date.now(),
-        });
-        if (quit.ok) {
-          await persistGameState(tx, {
-            lobbyId: lobby.id,
-            session: loaded.session,
-            gameModule: loaded.gameModule,
-            state: quit.state,
-            members: lobby.members,
-          });
-          gameQuit = true;
-        }
-      }
-    }
-
-    const humansLeft = lobby.members.filter(
-      (m) => !m.isBot && m.userId !== user.id
-    );
-
-    if (humansLeft.length === 0) {
-      // Last human out — the table folds. Chat and any open game go with it.
-      await tx.lobbyMessage.deleteMany({ where: { lobbyId: lobby.id } });
-      await tx.gameSession.updateMany({
-        where: { lobbyId: lobby.id, endedAt: null },
-        data: { endedAt: new Date() },
-      });
-      await tx.lobby.update({
-        where: { id: lobby.id },
-        data: { status: "CLOSED", members: { deleteMany: {} } },
-      });
-      return { lobbyId: lobby.id, closed: true as const, gameQuit };
-    }
-
-    const newHost =
-      lobby.hostId === user.id
-        ? humansLeft.reduce((a, b) => (a.joinedAt <= b.joinedAt ? a : b))
-        : null;
-
-    await tx.lobbyMember.delete({ where: { id: me.id } });
-    if (newHost) {
-      await tx.lobby.update({
-        where: { id: lobby.id },
-        data: { hostId: newHost.userId! },
-      });
-      await tx.lobbyMember.update({
-        where: { id: newHost.id },
-        data: { role: "HOST" },
-      });
-    }
-
-    return {
-      lobbyId: lobby.id,
-      closed: false as const,
-      newHostUsername: newHost?.user?.username ?? null,
-      gameQuit,
-    };
-  });
-
-  if (outcome) {
-    if (outcome.closed) {
-      await publishToLobby(outcome.lobbyId, { type: "lobby-closed" });
-    } else {
-      await publishToLobby(outcome.lobbyId, {
-        type: "member-left",
-        username: user.username!,
-      });
-      if (outcome.newHostUsername) {
-        await publishToLobby(outcome.lobbyId, {
-          type: "host-changed",
-          newHostUsername: outcome.newHostUsername,
-        });
-      }
-      if (outcome.gameQuit) {
-        await publishToLobby(outcome.lobbyId, { type: "game-changed" });
-      }
-    }
-    refreshLobby(outcome.lobbyId);
-  }
-  redirect("/lobbies");
+  if (parsed.success) await leaveAndAnnounce(parsed.data, user);
+  redirect("/dashboard");
 }
 
 export async function kickMember(
@@ -352,96 +225,20 @@ export async function kickMember(
   if (!found) return { ok: false, error: "Only the host can do that" };
 
   const target = found.lobby.members.find((m) => m.id === memberId.data);
-  if (!target || target.userId === user.id) {
-    return { ok: false, error: "Can't kick that seat" };
+  // CPUs come and go by themselves: they aren't anyone's to remove.
+  if (!target || target.isBot || target.userId === user.id) {
+    return { ok: false, error: "Can't remove that seat" };
   }
 
-  const targetUser = target.userId
-    ? await db.user.findUnique({
-        where: { id: target.userId },
-        select: { username: true },
-      })
-    : null;
-
-  try {
-    await db.lobbyMember.delete({ where: { id: target.id } });
-  } catch {
-    // Already gone (left on their own) — treat as done.
-    refreshLobby(found.lobby.id);
-    return { ok: true };
-  }
-
-  if (target.isBot) {
-    await publishToLobby(found.lobby.id, { type: "bots-changed" });
-  } else {
-    await publishToLobby(found.lobby.id, {
-      type: "member-left",
-      username: targetUser?.username ?? "unknown",
-    });
-  }
-  refreshLobby(found.lobby.id);
-  return { ok: true };
-}
-
-export async function toggleReady(rawLobbyId: string): Promise<LobbyActionResult> {
-  const user = await getOnboardedUser();
-  const parsed = idSchema.safeParse(rawLobbyId);
-  if (!parsed.success) return { ok: false, error: "Invalid table" };
-
-  const found = await requireMembership(parsed.data, user.id);
-  if (!found) return { ok: false, error: "You're not at this table" };
-
-  const updated = await db.lobbyMember.update({
-    where: { id: found.me.id },
-    data: { ready: !found.me.ready },
+  const username = await db.$transaction(async (tx) => {
+    await acquireTxLock(tx, lockKeys.lobby(found.lobby.id));
+    const lobby = await findTable(tx, found.lobby.id);
+    const member = lobby?.members.find((m) => m.id === target.id && m.userId === target.userId);
+    if (!lobby || !member) return null; // already gone — treat as done
+    await vacateSeat(tx, lobby, member.id);
+    return member.user?.username ?? "unknown";
   });
-
-  await publishToLobby(found.lobby.id, {
-    type: "ready-changed",
-    memberId: updated.id,
-    ready: updated.ready,
-  });
-  refreshLobby(found.lobby.id);
-  return { ok: true };
-}
-
-export async function addBot(
-  rawLobbyId: string,
-  rawDifficulty: string
-): Promise<LobbyActionResult> {
-  const user = await getOnboardedUser();
-  const lobbyId = idSchema.safeParse(rawLobbyId);
-  const difficulty = difficultySchema.safeParse(rawDifficulty);
-  if (!lobbyId.success || !difficulty.success) {
-    return { ok: false, error: "Invalid request" };
-  }
-
-  const found = await requireMembership(lobbyId.data, user.id, { host: true });
-  if (!found) return { ok: false, error: "Only the host seats CPUs" };
-
-  const seat = nextFreeSeat(
-    found.lobby.members.map((m) => m.seat),
-    found.lobby.maxPlayers
-  );
-  if (seat === null) return { ok: false, error: "Lobby's full" };
-
-  try {
-    await db.lobbyMember.create({
-      data: {
-        lobbyId: found.lobby.id,
-        isBot: true,
-        botName: pickBotName(found.lobby.members.map((m) => m.botName)),
-        botDifficulty: difficulty.data,
-        seat,
-        ready: true, // CPUs are always ready
-      },
-    });
-  } catch {
-    // Seat race with a joining player — the unique(lobbyId, seat) backstop.
-    return { ok: false, error: "Someone just took that seat" };
-  }
-
-  await publishToLobby(found.lobby.id, { type: "bots-changed" });
+  if (username) await publishToLobby(found.lobby.id, { type: "member-left", username });
   refreshLobby(found.lobby.id);
   return { ok: true };
 }
@@ -461,19 +258,14 @@ export async function updateLobbySettings(
     name: formData.get("name"),
     visibility: formData.get("visibility"),
     maxPlayers: formData.get("maxPlayers"),
+    cpuFill: formData.get("cpuFill") === "on",
   });
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0].message };
   }
-  // Seats can be sparse (someone left seat 2 while seat 4 stayed), so the
-  // floor is the highest occupied seat — not just the head count. Shrinking
-  // past it would strand that player outside the table.
-  const highestSeat = found.lobby.members.reduce(
-    (max, m) => Math.max(max, m.seat),
-    0
-  );
-  if (parsed.data.maxPlayers < highestSeat) {
-    return { ok: false, error: "Someone's sitting in a seat you'd remove" };
+  const people = found.lobby.members.filter(isPerson).length;
+  if (parsed.data.maxPlayers < people) {
+    return { ok: false, error: `There are ${people} people here already` };
   }
 
   await db.lobby.update({
@@ -510,6 +302,8 @@ export async function sendLobbyChat(
   const found = await requireMembership(lobbyId.data, user.id);
   if (!found) return { ok: false, error: "You're not at this table" };
 
+  if (!mayChat(user, found.lobby)) return { ok: false, error: GUEST_CHAT_ERROR };
+
   const message = await db.lobbyMessage.create({
     data: { lobbyId: found.lobby.id, userId: user.id, text: text.data },
   });
@@ -542,9 +336,6 @@ export async function inviteFriendToLobby(
 
   const found = await requireMembership(lobbyId.data, user.id);
   if (!found) return { ok: false, error: "You're not at this table" };
-  if (found.lobby.status !== "OPEN") {
-    return { ok: false, error: "This lobby isn't seating right now" };
-  }
 
   const relation = await getRelationship(user.id, friendId.data);
   if (relation.kind !== "friends") {

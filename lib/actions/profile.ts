@@ -108,7 +108,9 @@ export async function updateProfile(
   await db.user.update({
     where: { id: user.id },
     data: {
-      displayName: parsed.data.displayName ?? null,
+      // A guest's name is shuffled, never typed: it can end up on a shared TV
+      // and there's no account behind it to answer for it (ADR-0007).
+      ...(!user.isGuest && { displayName: parsed.data.displayName ?? null }),
       avatarId: parsed.data.avatarId,
     },
   });

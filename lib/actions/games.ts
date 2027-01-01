@@ -4,14 +4,23 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import type { Prisma } from "@/lib/generated/prisma/client";
+import type { LobbyEvent } from "@/lib/realtime/events";
 import { getOnboardedUser } from "@/lib/user";
 import { acquireTxLock, lockKeys } from "@/lib/locks";
+import { markHere } from "@/lib/presence";
+import { isAway, isPerson, type Attendance } from "@/lib/presence-rules";
 import { publishToLobby } from "@/lib/realtime/server";
-import { nextFreeSeat } from "@/lib/lobbies";
-import { pickBotName } from "@/lib/bots";
+import { canChoose } from "@/lib/roster-rules";
+import {
+  dealTable,
+  findTable,
+  queueGame,
+  takeCpuHand,
+  type TableLobby,
+} from "@/lib/tables";
+import { GUEST_CHAT_ERROR, mayChat } from "@/lib/chat-rules";
 import { RATE, rateLimit } from "@/lib/rate-limit";
 import { getGame } from "@/lib/game/catalog";
-import { getGameModule } from "@/lib/game/registry";
 import type {
   ErasedGameModule,
   MoveContext,
@@ -22,6 +31,9 @@ import { loadActiveSession, persistGameState } from "@/lib/game/session";
 export type GameActionResult = { ok: true } | { ok: false; error: string };
 
 const idSchema = z.string().min(1).max(64);
+
+/** A client's countdown can reach zero a hair before ours does. */
+const CLOCK_SLACK_MS = 400;
 
 /**
  * Revalidate every surface a game mutation is visible on.
@@ -47,8 +59,12 @@ type TransitionContext = {
   lobby: {
     id: string;
     hostId: string;
-    members: Array<{ id: string; userId: string | null; isBot: boolean }>;
+    members: Array<Attendance & { id: string }>;
   };
+  /** They did something: whatever they missed before is forgiven. */
+  touched: (memberId: string) => void;
+  /** Their turn ran out (ADR-0007). */
+  missed: (memberIds: string[]) => void;
 };
 
 /**
@@ -62,8 +78,8 @@ function moveContext(): MoveContext {
 
 /**
  * Load the lobby + active session under the lobby lock, run one rules
- * transition, persist the outcome. On a finished round the session closes,
- * the lobby reopens, and human seats must ready up again for the next hand.
+ * transition, persist the outcome. On a finished round the session closes and
+ * the next game starts counting down (`persistGameState`).
  * Everything game-related is server-authoritative (ADR-0003, ADR-0005) —
  * which game is being played is decided by the registry, not by this file.
  */
@@ -75,52 +91,48 @@ async function runTransition(
   const outcome = await db.$transaction(async (tx) => {
     await acquireTxLock(tx, lockKeys.lobby(lobbyId));
 
-    const lobby = await tx.lobby.findUnique({
-      where: { id: lobbyId },
-      include: {
-        // User details ride along so a finished game can freeze its
-        // lineup into the win record.
-        members: {
-          include: {
-            user: {
-              select: {
-                username: true,
-                displayName: true,
-                avatarId: true,
-              },
-            },
-          },
-        },
-      },
-    });
+    // User details ride along so a finished game can freeze its lineup into
+    // the win record.
+    const lobby = await findTable(tx, lobbyId);
     if (!lobby || lobby.status !== "IN_GAME") {
       return "No game at this lobby right now";
     }
+    const marks = { touched: [] as string[], missed: [] as string[] };
     const loaded = await loadActiveSession(tx, lobbyId);
     if (!loaded) return "No game at this lobby right now";
 
     const result = transition({
       gameModule: loaded.gameModule,
       state: loaded.state,
-      // Which seats a connected human holds right now (Amendment 2). A seat
-      // whose human left has no member row, so it counts as a CPU.
-      ctx: {
-        ...ctx,
-        humans: lobby.members
-          .filter((m) => !m.isBot && m.userId !== null)
-          .map((m) => m.id),
-      },
+      // Which seats belong to people (Amendment 2) — including anyone who's
+      // away. That's what keeps a game's careful autopilot on their seat: a
+      // full CPU would bid and spend with what is still theirs.
+      ctx: { ...ctx, humans: lobby.members.filter(isPerson).map((m) => m.id) },
       lobby,
+      touched: (memberId) => marks.touched.push(memberId),
+      missed: (memberIds) => marks.missed.push(...memberIds),
     });
     if (typeof result === "string") return result;
     if (!result.ok) return result.error;
+
+    const back = { missedTurns: 0, lastSeenAt: new Date(ctx.now) };
+    if (marks.touched.length > 0) {
+      await tx.lobbyMember.updateMany({ where: { id: { in: marks.touched } }, data: back });
+    }
+    if (marks.missed.length > 0) {
+      await tx.lobbyMember.updateMany({
+        where: { id: { in: marks.missed } },
+        data: { missedTurns: { increment: 1 } },
+      });
+    }
 
     await persistGameState(tx, {
       lobbyId,
       session: loaded.session,
       gameModule: loaded.gameModule,
       state: result.state,
-      members: lobby.members,
+      // Whoever just moved is here, whatever their row said before this.
+      members: lobby.members.map((m) => (marks.touched.includes(m.id) ? { ...m, ...back } : m)),
     });
     return null;
   });
@@ -131,97 +143,110 @@ async function runTransition(
   return { ok: true };
 }
 
-/**
- * Host starts a game from the catalog once every seat is ready. The lobby
- * is the persistent group; games come and go inside it (ADR-0004).
- */
-export async function startGame(
+/** The shape every "what's next" action shares: lock the table, change it, tell everyone. */
+async function changeTable(
   rawLobbyId: string,
-  rawGameTypeId: string
+  event: LobbyEvent,
+  change: (
+    tx: Prisma.TransactionClient,
+    lobby: TableLobby,
+    user: { id: string }
+  ) => Promise<string | null>
 ): Promise<GameActionResult> {
   const user = await getOnboardedUser();
   const parsed = idSchema.safeParse(rawLobbyId);
-  const gameId = idSchema.safeParse(rawGameTypeId);
-  if (!parsed.success || !gameId.success) {
-    return { ok: false, error: "Invalid lobby" };
-  }
-  const game = getGame(gameId.data);
-  if (!game || !game.available) {
+  if (!parsed.success) return { ok: false, error: "Invalid lobby" };
+  const lobbyId = parsed.data;
+
+  const error = await db.$transaction(async (tx) => {
+    await acquireTxLock(tx, lockKeys.lobby(lobbyId));
+    const lobby = await findTable(tx, lobbyId);
+    if (!lobby?.members.some((m) => m.userId === user.id)) {
+      return "You're not at this table";
+    }
+    return change(tx, lobby, user);
+  });
+  if (error) return { ok: false, error };
+  await publishToLobby(lobbyId, event);
+  refreshGame(lobbyId);
+  return { ok: true };
+}
+
+/**
+ * Pick what the table plays next. Everyone present sees a countdown, and then
+ * it starts; nobody has to say they're ready (ADR-0007). Somebody on their own
+ * starts straight away.
+ */
+export async function pickGame(rawLobbyId: string, rawGameId: string): Promise<GameActionResult> {
+  const gameId = idSchema.safeParse(rawGameId);
+  if (!gameId.success || !getGame(gameId.data)?.available) {
     return { ok: false, error: "That game isn't on the shelf yet" };
   }
-  // The catalog may list a game before its rules module ships.
-  const gameModule = getGameModule(game.id);
-  if (!gameModule) return { ok: false, error: "That game isn't ready yet" };
+  return changeTable(rawLobbyId, { type: "next-changed" }, async (tx, lobby, user) => {
+    if (!canChoose(lobby, user.id, Date.now())) return "The host picks the game";
+    if (lobby.status === "IN_GAME") return "There's a game on already";
+    return queueGame(tx, lobby, gameId.data);
+  });
+}
 
-  const ctx = moveContext();
-  const outcome = await db.$transaction(async (tx) => {
-    await acquireTxLock(tx, lockKeys.lobby(parsed.data));
-
-    const lobby = await tx.lobby.findUnique({
-      where: { id: parsed.data },
-      include: { members: { orderBy: { seat: "asc" } } },
-    });
-    if (!lobby) return "This lobby isn't ready to deal";
-
-    if (lobby.status !== "OPEN") {
-      // A lobby stuck IN_GAME with no *readable* session can never be played
-      // or reset from the UI: the game route bounces (nothing to render) and
-      // this action refuses (status isn't OPEN). That happens for real —
-      // deploying a change to a game's state shape leaves every in-flight save
-      // unparseable. Retire the dead session and carry on rather than leaving
-      // the table bricked.
-      const stale = await loadActiveSession(tx, lobby.id);
-      if (stale) return "This lobby isn't ready to deal";
-
-      await tx.gameSession.updateMany({
-        where: { lobbyId: lobby.id, endedAt: null },
-        data: { endedAt: new Date() },
-      });
-      await tx.lobby.update({
-        where: { id: lobby.id },
-        data: { status: "OPEN" },
-      });
-    }
-
-    if (lobby.hostId !== user.id) return "Only the host starts games";
-    if (lobby.members.length < game.minPlayers) {
-      return "Deal in at least one more seat";
-    }
-    if (lobby.members.length > game.maxPlayers) {
-      return `${game.name} seats at most ${game.maxPlayers}`;
-    }
-    if (!lobby.members.every((m) => m.ready)) {
-      return "Everyone needs to be ready";
-    }
-
-    // Which seats are human reaches the deal too (ADR-0005 Amendment 2): a
-    // game may open differently for people than for a table of CPUs.
-    const state = gameModule.deal(
-      lobby.members.map((m) => m.id),
-      {
-        ...ctx,
-        humans: lobby.members
-          .filter((m) => !m.isBot && m.userId !== null)
-          .map((m) => m.id),
-      }
-    );
-    await tx.gameSession.create({
-      // The module owns the shape; Prisma just stores it as Json.
-      data: {
-        lobbyId: lobby.id,
-        gameType: game.id,
-        state: state as Prisma.InputJsonValue,
-      },
-    });
+/** Call off the countdown. */
+export async function cancelNextGame(rawLobbyId: string): Promise<GameActionResult> {
+  return changeTable(rawLobbyId, { type: "next-changed" }, async (tx, lobby, user) => {
+    if (!canChoose(lobby, user.id, Date.now())) return "Only the host can stop it";
     await tx.lobby.update({
       where: { id: lobby.id },
-      data: { status: "IN_GAME", gameType: game.id },
+      data: { nextGameType: null, startsAt: null },
     });
     return null;
   });
+}
 
-  if (outcome) return { ok: false, error: outcome };
-  await publishToLobby(parsed.data, { type: "game-changed" });
+/**
+ * The countdown reached zero. There's no server clock here, so every client at
+ * the table calls this; the lock lets one of them deal, and the rest find it
+ * done. The server checks the time itself.
+ */
+export async function beginNextGame(rawLobbyId: string): Promise<GameActionResult> {
+  return changeTable(rawLobbyId, { type: "game-changed" }, async (tx, lobby) => {
+    if (lobby.status === "IN_GAME") return null;
+    if (!lobby.nextGameType || !lobby.startsAt) return "Nothing's about to start";
+    if (Date.now() < lobby.startsAt.getTime() - CLOCK_SLACK_MS) return "Not quite yet";
+    const error = await dealTable(tx, lobby, lobby.nextGameType);
+    if (!error) return null;
+    // It can't start as things stand. Clear it, or every client asks forever.
+    await tx.lobby.update({
+      where: { id: lobby.id },
+      data: { nextGameType: null, startsAt: null },
+    });
+    return null;
+  });
+}
+
+/** Miss the next game, or change your mind. */
+export async function setSitOut(rawLobbyId: string, rawSitOut: boolean): Promise<GameActionResult> {
+  return changeTable(rawLobbyId, { type: "attendance-changed" }, async (tx, lobby, user) => {
+    await tx.lobbyMember.updateMany({
+      where: { lobbyId: lobby.id, userId: user.id },
+      data: { sitOut: rawSitOut === true, lastSeenAt: new Date() },
+    });
+    return null;
+  });
+}
+
+/** Watching, and there's a CPU playing? Take over its hand. */
+export async function takeCpuSeat(rawLobbyId: string): Promise<GameActionResult> {
+  return changeTable(rawLobbyId, { type: "game-changed" }, (tx, lobby, user) =>
+    takeCpuHand(tx, lobby, user.id)
+  );
+}
+
+/** "I'm back": stop playing for me. */
+export async function comeBack(rawLobbyId: string): Promise<GameActionResult> {
+  const user = await getOnboardedUser();
+  const parsed = idSchema.safeParse(rawLobbyId);
+  if (!parsed.success) return { ok: false, error: "Invalid lobby" };
+  const { seated } = await markHere(parsed.data, user.id, { touched: true });
+  if (!seated) return { ok: false, error: "You're not at this table" };
   refreshGame(parsed.data);
   return { ok: true };
 }
@@ -239,11 +264,12 @@ export async function submitMove(
   const lobbyId = idSchema.safeParse(rawLobbyId);
   if (!lobbyId.success) return { ok: false, error: "Invalid lobby" };
 
-  return runTransition(lobbyId.data, ({ gameModule, state, ctx, lobby }) => {
+  return runTransition(lobbyId.data, ({ gameModule, state, ctx, lobby, touched }) => {
     const me = lobby.members.find((m) => m.userId === user.id);
     if (!me) return "You're not seated here";
     const move = gameModule.parseMove(rawMove);
     if (!move.ok) return move.error;
+    touched(me.id);
     return gameModule.apply(state, me.id, move.move, ctx);
   });
 }
@@ -267,31 +293,44 @@ export async function quitGame(rawLobbyId: string): Promise<GameActionResult> {
 
 /**
  * Play one move for the seat on the clock, when that seat isn't going to play
- * it themselves — a CPU, or a human whose turn clock has expired.
+ * it themselves — a CPU, someone who's away, or a person whose turn clock has
+ * expired.
  *
  * Any seated member's client may call this on a timer; the lobby lock plus the
- * whose-turn check make duplicate calls harmless. A seat whose human left
- * mid-round is played as a bot so the game never stalls.
+ * whose-turn check make duplicate calls harmless. It refuses once every person
+ * in the game is away: the table pauses rather than playing on by itself.
  */
 export async function advanceBot(rawLobbyId: string): Promise<GameActionResult> {
   const user = await getOnboardedUser();
   const parsed = idSchema.safeParse(rawLobbyId);
   if (!parsed.success) return { ok: false, error: "Invalid lobby" };
 
-  return runTransition(parsed.data, ({ gameModule, state, ctx, lobby }) => {
+  return runTransition(parsed.data, ({ gameModule, state, ctx, lobby, missed }) => {
     const me = lobby.members.find((m) => m.userId === user.id);
     if (!me) return "You're not seated here";
 
     const seatId = gameModule.currentMemberId(state);
     if (!seatId) return "Nobody is on the clock";
 
-    // A CPU seat is always fair game. A human seat is only played for them
-    // once their own turn clock has run out — checked against the server's
-    // clock inside the module, so a fast client cannot jump the gun.
-    const member = lobby.members.find((m) => m.id === seatId);
-    const isHuman = !!member && !member.isBot && member.userId !== null;
-    if (isHuman && !gameModule.turnExpired(state, ctx.now)) {
-      return "It's a player's turn";
+    const stillIn = new Set(
+      gameModule
+        .standings(state)
+        .filter((s) => !s.eliminated)
+        .map((s) => s.memberId)
+    );
+    const people = lobby.members.filter((m) => stillIn.has(m.id) && isPerson(m));
+    if (people.every((m) => isAway(m, ctx.now))) return "Everyone's away";
+
+    // A CPU seat, or one whose person is away, is always fair game. Anyone else
+    // is only played for once their own clock has run out — checked against the
+    // server's clock inside the module, so a fast client can't jump the gun.
+    const expired = gameModule.turnExpired(state, ctx.now);
+    const person = people.find((m) => m.id === seatId);
+    if (person && !isAway(person, ctx.now) && !expired) return "It's a player's turn";
+
+    if (expired) {
+      const late = new Set(gameModule.waitingOn(state));
+      missed(people.filter((m) => late.has(m.id)).map((m) => m.id));
     }
 
     const move = gameModule.botMove(state, seatId, ctx);
@@ -325,6 +364,7 @@ export async function sendGameChat(
   if (!lobby.members.some((m) => m.userId === user.id)) {
     return { ok: false, error: "You're not seated here" };
   }
+  if (!mayChat(user, lobby)) return { ok: false, error: GUEST_CHAT_ERROR };
   const session = await db.gameSession.findFirst({
     where: { lobbyId: lobby.id, endedAt: null },
     orderBy: { startedAt: "desc" },
@@ -348,51 +388,5 @@ export async function sendGameChat(
     sentAt: message.createdAt.toISOString(),
     scope: "game",
   });
-  return { ok: true };
-}
-
-/** Host fills every open seat with a CPU before dealing. */
-export async function fillSeatsWithBots(
-  rawLobbyId: string
-): Promise<GameActionResult> {
-  const user = await getOnboardedUser();
-  const parsed = idSchema.safeParse(rawLobbyId);
-  if (!parsed.success) return { ok: false, error: "Invalid lobby" };
-
-  const outcome = await db.$transaction(async (tx) => {
-    await acquireTxLock(tx, lockKeys.lobby(parsed.data));
-
-    const lobby = await tx.lobby.findUnique({
-      where: { id: parsed.data },
-      include: { members: true },
-    });
-    if (!lobby || lobby.status !== "OPEN") return "This lobby isn't open";
-    if (lobby.hostId !== user.id) return "Only the host seats CPUs";
-
-    let taken = lobby.members.map((m) => m.seat);
-    let names = lobby.members.map((m) => m.botName);
-    for (;;) {
-      const seat = nextFreeSeat(taken, lobby.maxPlayers);
-      if (seat === null) break;
-      const botName = pickBotName(names);
-      await tx.lobbyMember.create({
-        data: {
-          lobbyId: lobby.id,
-          isBot: true,
-          botName,
-          botDifficulty: "NORMAL",
-          seat,
-          ready: true,
-        },
-      });
-      taken = [...taken, seat];
-      names = [...names, botName];
-    }
-    return null;
-  });
-
-  if (outcome) return { ok: false, error: outcome };
-  await publishToLobby(parsed.data, { type: "bots-changed" });
-  refreshGame(parsed.data);
   return { ok: true };
 }

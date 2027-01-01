@@ -95,6 +95,8 @@ export async function searchPlayers(viewerId: string, query: string) {
     where: {
       id: { notIn: [...excludedIds] },
       username: { not: null },
+      // Guests can't be friends with anyone until they have an account.
+      isGuest: false,
       OR: [
         { username: { contains: query, mode: "insensitive" } },
         { displayName: { contains: query, mode: "insensitive" } },

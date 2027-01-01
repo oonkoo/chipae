@@ -3,12 +3,10 @@
 import Image from "next/image";
 import { RiRobot2Line, RiTrophyLine } from "@remixicon/react";
 import { AvatarChip } from "@/components/avatar-chip";
-import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -17,7 +15,8 @@ import { cn } from "@/lib/utils";
 // Every game ends the same way: someone won, everyone gets a placement,
 // nobody gets yanked out of the room. This modal is deliberately
 // game-agnostic — a title, a logo, and a ranked list — so the next game
-// reuses it by handing over its own standings (ADR-0004).
+// reuses it by handing over its own standings (ADR-0004). What comes next is
+// the caller's to say, through `children`.
 
 export type GameStanding = {
   /** Stable key — member id, user id, whatever the game uses. */
@@ -40,11 +39,8 @@ export function GameOverModal({
   gameLogo,
   standings,
   youId,
-  onPlayAgain,
-  playAgainLabel = "Play again",
-  playAgainPending = false,
   onClose,
-  closeLabel = "Back to lobby",
+  children,
 }: {
   open: boolean;
   gameName: string;
@@ -53,11 +49,9 @@ export function GameOverModal({
   standings: GameStanding[];
   /** Highlights the viewer's own row. */
   youId?: string | null;
-  onPlayAgain?: () => void;
-  playAgainLabel?: string;
-  playAgainPending?: boolean;
   onClose: () => void;
-  closeLabel?: string;
+  /** What happens now: the next game's countdown, a way out. */
+  children?: React.ReactNode;
 }) {
   const winner = standings[0];
   const youWon = !!winner && !!youId && winner.id === youId;
@@ -138,16 +132,7 @@ export function GameOverModal({
           ))}
         </ol>
 
-        <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>
-            {closeLabel}
-          </Button>
-          {onPlayAgain && (
-            <Button onClick={onPlayAgain} disabled={playAgainPending}>
-              {playAgainPending ? "Dealing…" : playAgainLabel}
-            </Button>
-          )}
-        </DialogFooter>
+        {children}
       </DialogContent>
     </Dialog>
   );

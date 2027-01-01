@@ -3,13 +3,15 @@ import { LogoutLink } from "@kinde-oss/kinde-auth-nextjs/components";
 import { getOnboardedUser } from "@/lib/user";
 import { getActiveMembership } from "@/lib/lobbies";
 import { listFriends, listPendingRequests } from "@/lib/friends";
-import { GAME_CATALOG } from "@/lib/game/catalog";
-import { GameCover } from "@/components/game-cover";
+import { availableGames } from "@/lib/game/catalog";
 import { AvatarChip } from "@/components/avatar-chip";
 import { PresenceDot } from "@/components/presence-dot";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { JoinByCode } from "../lobbies/join-controls";
+import { createLobby } from "@/lib/actions/lobbies";
+import { JoinByCode } from "@/components/table/join-by-code";
+import { PlayGameCard } from "@/components/table/play-game-card";
+import { SaveProgressLink } from "@/components/table/save-progress";
 
 export const metadata = { title: "Home" };
 
@@ -29,19 +31,25 @@ export default async function DashboardPage() {
         <AvatarChip avatarId={user.avatarId} className="size-14" />
         <div>
           <h1 className="font-heading text-3xl text-foreground">
-            Hi, {greeting}
+            Hi, {user.isGuest ? user.displayName : greeting}
           </h1>
           <p className="text-sm text-muted-foreground">
-            Level {user.level} · {user.xp} XP
+            {user.isGuest
+              ? "You're playing as a guest. Your progress lives in this browser."
+              : `Level ${user.level} · ${user.xp} XP`}
           </p>
         </div>
         <span className="ml-auto">
-          <Button
-            variant="ghost"
-            size="sm"
-            nativeButton={false}
-            render={<LogoutLink>Log out</LogoutLink>}
-          />
+          {user.isGuest ? (
+            <SaveProgressLink variant="secondary" size="sm" />
+          ) : (
+            <Button
+              variant="ghost"
+              size="sm"
+              nativeButton={false}
+              render={<LogoutLink>Log out</LogoutLink>}
+            />
+          )}
         </span>
       </div>
 
@@ -61,46 +69,13 @@ export default async function DashboardPage() {
         </Link>
       )}
 
-      {/* Game shelf — the lobby is the group; pick what it plays. */}
+      {/* Game shelf — one tap from here to playing. */}
       <section className="flex flex-col gap-3">
-        <h2 className="font-heading text-lg text-foreground">Games</h2>
+        <h2 className="font-heading text-lg text-foreground">Play now</h2>
         <ul className="grid gap-3 sm:grid-cols-3">
-          {GAME_CATALOG.map((game) => (
+          {availableGames().map((game) => (
             <li key={game.id}>
-              {game.available ? (
-                <Link
-                  href={active ? `/lobby/${active.lobbyId}` : "/lobbies"}
-                  className="group block overflow-hidden rounded-2xl border border-primary/30 transition-colors hover:border-primary/70"
-                >
-                  <GameCover
-                    game={game}
-                    className="aspect-[16/10] transition-transform duration-300 group-hover:scale-[1.02]"
-                    caption={
-                      <>
-                        <span className="text-xs text-white/70">
-                          {game.tagline}
-                        </span>
-                        <span className="font-mono text-[10px] tracking-widest text-primary uppercase">
-                          {game.minPlayers}–{game.maxPlayers} players
-                        </span>
-                      </>
-                    }
-                  />
-                </Link>
-              ) : (
-                <div className="overflow-hidden rounded-2xl border border-dashed border-border opacity-70">
-                  <GameCover
-                    game={game}
-                    dimmed
-                    className="aspect-[16/10]"
-                    caption={
-                      <span className="text-[10px] text-white/60">
-                        coming soon
-                      </span>
-                    }
-                  />
-                </div>
-              )}
+              <PlayGameCard game={game} />
             </li>
           ))}
         </ul>
@@ -110,12 +85,15 @@ export default async function DashboardPage() {
         {/* Play */}
         <Card>
           <CardContent className="flex flex-col gap-4 p-5">
-            <h2 className="font-heading text-lg">Play</h2>
-            <Button
-              size="lg"
-              nativeButton={false}
-              render={<Link href="/lobbies">Open a lobby</Link>}
-            />
+            <h2 className="font-heading text-lg">Play with friends</h2>
+            <form action={createLobby} className="contents">
+              <Button type="submit" size="lg">
+                Open a table
+              </Button>
+            </form>
+            <p className="text-sm text-muted-foreground">
+              You get a link. Whoever opens it is one tap from a seat.
+            </p>
             <div className="flex flex-col gap-1.5">
               <p className="text-xs text-muted-foreground">
                 or join with a code
@@ -175,11 +153,6 @@ export default async function DashboardPage() {
           </CardContent>
         </Card>
       </div>
-
-      <p className="text-center text-xs text-muted-foreground">
-        First games are being shuffled — the table infrastructure you&apos;re
-        standing on is ready for them.
-      </p>
     </main>
   );
 }

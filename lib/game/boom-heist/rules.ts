@@ -224,6 +224,11 @@ export function unplanned(state: BoomState): Player[] {
   return state.winnerId ? [] : state.players.filter((p) => !p.quit && !p.plan);
 }
 
+/** A full turn from now, after the table was paused. */
+export function restartClock(state: BoomState, now: number): BoomState {
+  return { ...state, version: state.version + 1, turnExpiresAt: now + CONFIG.turnMs };
+}
+
 /** Supplied by the module, so the rules don't depend on how CPUs think. */
 export type Planner = (state: BoomState, memberId: string, ctx: MoveContext) => Plan;
 

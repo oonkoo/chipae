@@ -17,6 +17,7 @@ import {
 } from "@remixicon/react";
 import { quitGame, sendGameChat } from "@/lib/actions/games";
 import { AvatarChip } from "@/components/avatar-chip";
+import { ShareLinkButton } from "@/components/table/invite";
 import { NotificationBell } from "@/components/notification-bell";
 import { useShellViewer } from "@/components/shell/in-game";
 import { Button } from "@/components/ui/button";
@@ -47,6 +48,8 @@ const SWIPE_CLOSE_PX = 48;
  */
 export function GameChat({
   lobbyId,
+  code,
+  mayChat,
   gameName,
   gameLogo,
   messages,
@@ -55,11 +58,14 @@ export function GameChat({
   onClose,
   unread,
   peek,
-  youEliminated,
+  watching,
   fullscreen,
   inputRef,
 }: {
   lobbyId: string;
+  code: string;
+  /** False for a guest at a public table (lib/chat-rules.ts). */
+  mayChat: boolean;
   gameName: string;
   gameLogo?: string | null;
   messages: ChatMessage[];
@@ -70,7 +76,8 @@ export function GameChat({
   unread: number;
   /** The newest unseen message, shown in the folded box for a moment. */
   peek: ChatMessage | null;
-  youEliminated: boolean;
+  /** Not in this game, or out of it. */
+  watching: boolean;
   fullscreen: GameFullscreen;
   inputRef: React.RefObject<HTMLInputElement | null>;
 }) {
@@ -150,7 +157,8 @@ export function GameChat({
           )}
           <GameMenu
             lobbyId={lobbyId}
-            youEliminated={youEliminated}
+            code={code}
+            watching={watching}
             fullscreen={fullscreen}
           />
           <Button
@@ -198,6 +206,7 @@ export function GameChat({
 
       <ChatCompose
         lobbyId={lobbyId}
+        mayChat={mayChat}
         open={open}
         onOpen={onOpen}
         onClose={onClose}
@@ -218,6 +227,7 @@ export function GameChat({
  */
 function ChatCompose({
   lobbyId,
+  mayChat,
   open,
   onOpen,
   onClose,
@@ -227,6 +237,7 @@ function ChatCompose({
   inputRef,
 }: {
   lobbyId: string;
+  mayChat: boolean;
   open: boolean;
   onOpen: () => void;
   onClose: () => void;
@@ -266,6 +277,7 @@ function ChatCompose({
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onFocus={onOpen}
+          readOnly={!mayChat}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
             if (e.key === "Enter") {
@@ -279,7 +291,11 @@ function ChatCompose({
           enterKeyHint="send"
           autoComplete="off"
           placeholder={
-            peek ? `@${peek.username}: ${peek.text}` : "Say something…"
+            peek
+              ? `@${peek.username}: ${peek.text}`
+              : mayChat
+                ? "Say something…"
+                : "Save your progress to chat here"
           }
           aria-label={
             unread > 0
@@ -321,11 +337,13 @@ function ChatCompose({
 /** Full screen and the way out — tucked behind ⋯ so they never compete with play. */
 function GameMenu({
   lobbyId,
-  youEliminated,
+  code,
+  watching,
   fullscreen,
 }: {
   lobbyId: string;
-  youEliminated: boolean;
+  code: string;
+  watching: boolean;
   fullscreen: GameFullscreen;
 }) {
   const router = useRouter();
@@ -353,7 +371,7 @@ function GameMenu({
                 Quit and sit this one out?
               </p>
               <p className="text-xs text-muted-foreground">
-                The table plays on, and you keep your seat in the lobby.
+                The others play on, and you stay at the table.
               </p>
             </div>
             <div className="flex gap-2">
@@ -396,7 +414,15 @@ function GameMenu({
                 {fullscreen.active ? "Exit full screen" : "Full screen"}
               </Button>
             )}
-            {youEliminated ? (
+            <ShareLinkButton
+              code={code}
+              variant="ghost"
+              size="sm"
+              className="w-full justify-start"
+            >
+              Invite someone
+            </ShareLinkButton>
+            {watching ? (
               <Button
                 variant="ghost"
                 size="sm"
@@ -405,7 +431,7 @@ function GameMenu({
                 render={
                   <Link href={`/lobby/${lobbyId}`}>
                     <RiDoorOpenLine data-icon="inline-start" />
-                    Back to lobby
+                    Back to the table
                   </Link>
                 }
               />

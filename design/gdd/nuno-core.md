@@ -19,7 +19,7 @@ hand" is always on the table.
 ## Detailed Rules
 
 - **Seats**: 2–6. Host may fill empty seats with CPUs (one click) or add
-  them individually. All seats must be ready before the host deals.
+  them individually. Nobody readies up: whoever is here is dealt in, and CPUs fill to four (ADR-0007).
 - **Deal**: 7 cards each from a shuffled 108-card deck; one number card is
   flipped to start the discard pile (action/wild flips go under the deck);
   the starting player is random; direction starts clockwise.
@@ -40,8 +40,12 @@ hand" is always on the table.
   happens. Bots never forget.
 - **Win**: first player to zero cards ends the hand immediately. The
   screen shows the winner and placement order (fewest cards left ranks
-  higher; ties break by seat order). The lobby reopens; humans must ready
-  up again for the next hand.
+  higher; ties break by seat order). The next hand
+  starts by itself ten seconds later.
+- **Turn clock**: 30 seconds a turn, and again after drawing a playable card.
+  Run out and a safe move is made for you: a matching card if you have one,
+  never a wild, otherwise draw and keep it. Two in a row and the table stops
+  waiting for you until you touch something (ADR-0007).
 - **Empty deck**: the discard pile (minus its top card) reshuffles into
   the deck. If every card is in hands, a draw fizzles and the turn passes.
 
@@ -66,7 +70,7 @@ Two **2**, Wild Draw Four **4**. Bot pause **1–3 s** uniform.
 
 ## Dependencies
 
-- Lobby system (seats, ready, host, bots, invites) — existing.
+- Lobby system (seats, presence, host, CPUs, invites) — ADR-0007.
 - Realtime layer (ADR-0001) — `game-changed` hint events; DB authoritative.
 - GameSession Json state storage (ADR-0002 pattern, superseded by ADR-0003).
 

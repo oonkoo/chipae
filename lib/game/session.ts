@@ -2,6 +2,8 @@ import "server-only";
 import type { Prisma } from "@/lib/generated/prisma/client";
 import type { ErasedGameModule, Standing } from "@/lib/game/module";
 import { getGameModule } from "@/lib/game/registry";
+import { isPerson, type Attendance } from "@/lib/presence-rules";
+import { afterGame } from "@/lib/roster-rules";
 
 // Session persistence shared by every code path that mutates a running
 // game (game actions, leaving a lobby mid-game). Owns the end-of-game
@@ -89,7 +91,7 @@ export async function loadActiveSession(tx: TxClient, lobbyId: string) {
   return { session, state, gameModule };
 }
 
-/** True while at least one connected human seat is still in the game. */
+/** True while at least one seat still in the game belongs to a person. */
 function humanStanding(
   gameModule: ErasedGameModule,
   state: unknown,
@@ -98,14 +100,15 @@ function humanStanding(
   return gameModule.standings(state).some((standing) => {
     if (standing.eliminated) return false;
     const member = members.find((m) => m.id === standing.memberId);
-    return !!member && !member.isBot && member.userId !== null;
+    return !!member && isPerson(member);
   });
 }
 
 /**
  * Persist a rules transition. Returns whether the session ended. On end:
- * game chat is deleted, the lobby reopens, humans must re-ready, and a
- * human winner gets their GameWin history row.
+ * game chat is deleted, the lobby reopens with the next game already counting
+ * down (ADR-0007), everyone who played has it counted, and a human winner gets
+ * their GameWin history row.
  */
 export async function persistGameState(
   tx: TxClient,
@@ -114,7 +117,7 @@ export async function persistGameState(
     session: { id: string; gameType: string };
     gameModule: ErasedGameModule;
     state: unknown;
-    members: MemberLite[];
+    members: (MemberLite & Attendance)[];
   }
 ): Promise<{ finished: boolean }> {
   const { lobbyId, session, gameModule, state, members } = opts;
@@ -134,13 +137,20 @@ export async function persistGameState(
 
   // Game chat vanishes with the game.
   await tx.lobbyMessage.deleteMany({ where: { sessionId: session.id } });
-  await tx.lobby.update({ where: { id: lobbyId }, data: { status: "OPEN" } });
-  await tx.lobbyMember.updateMany({
-    where: { lobbyId, isBot: false },
-    data: { ready: false },
-  });
+  // An abandoned game has no winner, and nobody left to play another.
+  const next = winnerId
+    ? afterGame(session.gameType, members, Date.now())
+    : { nextGameType: null, startsAt: null };
+  await tx.lobby.update({ where: { id: lobbyId }, data: { status: "OPEN", ...next } });
 
   if (winnerId) {
+    const played = new Set(gameModule.standings(state).map((s) => s.memberId));
+    const people = members.flatMap((m) => (m.userId && played.has(m.id) ? [m.userId] : []));
+    await tx.user.updateMany({
+      where: { id: { in: people } },
+      data: { gamesPlayed: { increment: 1 } },
+    });
+
     const winner = members.find((m) => m.id === winnerId);
     if (winner && !winner.isBot && winner.userId) {
       await tx.gameWin.create({
