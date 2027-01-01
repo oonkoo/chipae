@@ -29,7 +29,7 @@ steel walls do.
 - whether to leave a bomb on the tile they are standing on.
 
 Walls, crates, pillars and bombs already on the board block the way. Other
-thieves don't. You may have one live bomb at a time. Everyone can see *who* has
+thieves don't. Everyone can see *who* has
 locked in, never *what*. You can change your plan until the last player locks in.
 
 **Resolve**, in this order:
@@ -39,9 +39,9 @@ locked in, never *what*. You can change your plan until the last player locks in
    Entering your own corner moves your whole bag into the van.
 3. If you end the turn on a tile with a richer thief, you take up to 2 from
    their bag. The lightest bag picks first.
-4. Bombs laid *last* turn explode, two tiles in each direction. Pillars stop a
+4. This turn's bombs explode, two tiles in each direction. Pillars stop a
    blast; the first crate or wall it meets is destroyed and absorbs it. A blast
-   sets off any other bomb it reaches. A broken crate may leave a coin.
+   sets off any other bomb it reaches. A broken crate may leave a coin. A bomb doesn't know its owner: get clear of your own.
 5. Anyone in a blast drops half their bag (rounded up) and is **dazed**: they
    sit out the next turn, and can't be blasted again while dazed.
 
@@ -86,17 +86,22 @@ Lobby and sessions (ADR-0004), the module interface (ADR-0005, including
 |---|---|---|---|
 | `turns` | 14 | 10–18 | Match length |
 | `stepsPerTurn` | 3 | 2–4 | Pace; 4 outruns every blast |
-| `bombFuseTurns` | 2 | 1–2 | **1** makes bombs go off the turn they're laid: a real ambush instead of a warning |
+| `bombFuseTurns` | 1 | 1–2 | 1 = a secret ambush, off the turn it's laid. 2 = everyone gets a full turn's warning (and the board's hints would need rewording) |
 | `bombRange` | 2 | 1–3 | How much of the board a bomb controls |
 | `blastDropShare` | 0.5 | 0.25–1 | Price of being caught |
 | `pickpocketMax` | 2 | 1–4 | Catch-up strength |
 | `turnMs` | 30 s | 15–45 s | Waiting |
 
-Measured over 700 seeded all-CPU matches per table size: the vault is cracked on
-turn 5; the winner brings home about 13–15; no corner wins more than about 2
-points over its fair share. CPUs see bombs coming and are hit only about once in
-25 four-player matches. With `bombFuseTurns: 1` that rises to about 1.7 hits a
-match. **Open question for playtests:** are two-turn bombs threatening enough?
+Measured over 3,000 seeded all-CPU matches per table size: the vault is cracked on
+turn 4; the winner brings home about 9 loot with two players and 12 with three or
+four. A four-player match sees about 1.7 blast hits, a three-player one 0.6, a
+two-player one almost none. With two or four players no corner is more than about
+2 points off its fair share. With three, the corner between the other two wins
+about 38% against a fair 33%; any three corners have one, so it is accepted for now.
+
+Bombs first shipped with a full turn's warning (`bombFuseTurns: 2`), and CPUs were
+hit about once in 25 four-player matches. Changed on 2027-01-01, before release.
+**Open question for playtests:** bombs are free every turn. Is that too many?
 
 ## 8. Acceptance Criteria
 
@@ -114,7 +119,8 @@ Covered by `tests/boom-heist.test.ts` and the contract in
 
 Scores on top, the board, one line saying what to do next, then *Leave a bomb*
 and *Go*. Tap a tile to plan, tap it again to go, drag to turn the board. Keys:
-arrows, B, Backspace, Enter. Scores wait for the turn to finish playing. With
+arrows, B, Backspace, Enter. Planning a bomb lights up
+the tiles it will burn. Scores wait for the turn to finish playing. With
 reduced motion there is no shake, hopping or debris.
 
 ## Visual

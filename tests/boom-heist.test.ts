@@ -129,7 +129,7 @@ describe("planning", () => {
   });
 
   it("allows one live bomb each", () => {
-    const state = play(room(), { [A]: { bomb: true, path: [at(0, 9)] }, [B]: {} });
+    const state = room([A, B], (s) => { s.bombs = [{ cell: at(5, 8), ownerId: A, fuse: 2 }]; });
     expect(() => play(state, { [A]: { bomb: true }, [B]: {} })).toThrow(/hasn't gone off/);
   });
 });
@@ -177,14 +177,32 @@ describe("loot", () => {
 });
 
 describe("bombs", () => {
-  it("blow at the end of the turn after they're laid", () => {
-    let state = play(room(), { [A]: { bomb: true, path: [at(0, 9)] }, [B]: {} });
-    expect(state.last?.blast).toEqual([]);
-    expect(dangerCells(state).has(at(0, 10))).toBe(true);
-    state = play(state, { [A]: { path: [at(0, 8), at(0, 7)] }, [B]: {} });
+  it("blow at the end of the turn they're laid, sparing whoever got clear", () => {
+    const state = play(room(), {
+      [A]: { bomb: true, path: [at(0, 9), at(0, 8), at(0, 7)] },
+      [B]: {},
+    });
+    expect(state.last?.bombs).toEqual([{ cell: at(0, 10), ownerId: A }]);
     expect(state.last?.blast).toContain(at(0, 10));
     expect(state.bombs).toEqual([]);
     expect(seat(state, A).stunned).toBe(false);
+  });
+
+  it("catch the thief who laid one and didn't get clear", () => {
+    const state = play(room(), { [A]: { bomb: true, path: [at(0, 9)] }, [B]: {} });
+    expect(state.last?.hits).toEqual([{ id: A, dropped: 0 }]);
+  });
+
+  it("catch a rival who walks into one they couldn't see", () => {
+    const state = room([A, B], (s) => {
+      seat(s, A).cell = at(5, 5);
+      Object.assign(seat(s, B), { cell: at(8, 5), bag: 4 });
+    });
+    const next = play(state, {
+      [A]: { bomb: true, path: [at(5, 4), at(4, 4)] },
+      [B]: { path: [at(7, 5)] },
+    });
+    expect(next.last?.hits).toEqual([{ id: B, dropped: 2 }]);
   });
 
   it("are stopped by pillars and absorbed by the first wall", () => {

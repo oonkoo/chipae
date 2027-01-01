@@ -9,8 +9,8 @@
   headless browser with the rules running locally.
 - NOT verified: a signed-in match through the lobby, with server actions,
   database and realtime; two real people at one table; a real phone.
-- Open question: CPUs almost never get caught by two-turn bombs. Try
-  `bombFuseTurns: 1` in a playtest (GDD > Tuning Knobs).
+- Bombs go off the turn they're laid (user decision, `bombFuseTurns: 1`).
+  Open question: they're free every turn. Is that too many? (GDD > Tuning Knobs)
 
 ---
 

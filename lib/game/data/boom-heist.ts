@@ -9,8 +9,8 @@ export const BOOM_HEIST_CONFIG = {
   /** The vault seals at the end of this turn; loot still in a bag is lost. */
   turns: 14,
   stepsPerTurn: 3,
-  /** Turns a bomb survives: 2 = it blows at the end of the turn after it's laid. */
-  bombFuseTurns: 2,
+  /** Turns a bomb survives: 1 = it blows at the end of the turn it's laid. */
+  bombFuseTurns: 1,
   /** Cells a blast reaches in each direction. */
   bombRange: 2,
   /** Share of a blasted thief's bag that spills, rounded up. */

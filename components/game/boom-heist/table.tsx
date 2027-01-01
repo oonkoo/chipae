@@ -35,8 +35,8 @@ const NO_PLAN: Plan = { bomb: false, path: [] };
 
 const HOW_TO_PLAY = [
   "Plan up to three steps in secret. When everyone is ready, all the plans play out at once.",
-  "Leave a bomb where you stand and run. It blows at the end of your next turn, through crates and the vault's steel walls.",
-  "A blast spills half your bag and costs you a turn. End on a richer thief's tile to pick their pocket.",
+  "Leave a bomb where you stand and run. It blows at the end of the same turn, two tiles each way, through crates and the vault's steel walls.",
+  "Nobody sees your bomb coming, and you can't see theirs. A blast spills half your bag and costs you a turn. End on a richer thief's tile to pick their pocket.",
   "Loot only counts once you carry it back to your own corner. Whatever is still in a bag when the vault seals is lost.",
 ];
 
@@ -239,7 +239,16 @@ export function BoomHeistTable({
 
   // ── Marks on the floor ────────────────────────────────────────────────────
   const marks: Mark[] = [];
-  const danger = playing || view.winnerId ? new Set<number>() : dangerCells(view);
+  // Everything that will burn this turn as far as *you* know: your own planned
+  // bomb included. Rivals' bombs are secret until the turn plays out.
+  const bombs =
+    me && plan.bomb
+      ? [...view.bombs, { cell: me.cell, ownerId: me.memberId, fuse: CONFIG.bombFuseTurns }]
+      : view.bombs;
+  const danger =
+    playing || view.winnerId
+      ? new Set<number>()
+      : dangerCells({ terrain: view.terrain, bombs });
   for (const cell of danger) marks.push({ cell, kind: "danger" });
   if (me && !me.stunned && !playing && !view.winnerId) {
     if (!isSent) {
@@ -271,13 +280,12 @@ export function BoomHeistTable({
       const people = waiting.filter((s) => !isCpu(s.memberId)).map((s) => nameOf(s.memberId));
       return people.length > 0 ? `Locked in. Waiting for ${people.join(", ")}.` : "Locked in.";
     }
-    if (plan.bomb) return "The bomb stays here and blows at the end of next turn. Get clear!";
-    if (danger.has(plan.path.at(-1) ?? me.cell)) return "Red tiles burn this turn. Don't end on one.";
+    if (danger.has(plan.path.at(-1) ?? me.cell)) return "Red tiles burn this turn. Don't end on one!";
+    if (plan.bomb) return "Your bomb blows this turn, and you'll be clear of it.";
     if (view.turn === 1) return "Tap a tile to plan up to 3 steps. Everyone moves at once.";
     const news = recap(view, who);
     if (news) return news;
     if (me.bag > 0 && turnsLeft <= 4) return "The vault seals soon. Get your loot home!";
-    if (view.bombs.some((b) => b.ownerId === youId)) return "Your bomb blows at the end of this turn.";
     return me.bag > 0
       ? "Loot is safe once it's back in your corner."
       : "Bomb a steel wall to get into the vault.";
